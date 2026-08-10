@@ -1,0 +1,59 @@
+{
+  "ringProductCart": {
+    "chosen": [
+      "5b8da038263f8e6f0c8cfe50fc9c2d27"
+    ],
+    "drawerVisible": true,
+    "countAfterAdd": "1",
+    "removeAvailable": true
+  },
+  "contactForm": {
+    "fieldCount": 5,
+    "constraints": [
+      {
+        "name": "Naam-4",
+        "type": "text",
+        "required": true
+      },
+      {
+        "name": "Naam-3",
+        "type": "text",
+        "required": true
+      },
+      {
+        "name": "Naam-2",
+        "type": "text",
+        "required": true
+      },
+      {
+        "name": "Naam-2",
+        "type": "text",
+        "required": true
+      },
+      {
+        "name": "field-2",
+        "type": null,
+        "required": false
+      }
+    ],
+    "focused": true,
+    "emptyFormValid": false,
+    "submitted": false,
+    "note": "Source submit was not clicked because it would send a real Webflow form."
+  },
+  "diamondFilter": {
+    "countBefore": 100,
+    "countAfter": 9,
+    "checkboxChecked": true
+  },
+  "productAccordion": {
+    "clicked": true,
+    "parentText": "SIZE & FIT"
+  },
+  "productSlider": {
+    "available": true,
+    "before": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fb9/68d294584826f5f0c6925320_r1.1%20%20%20solitair%20slank-0.jpg",
+    "after": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fb9/68d294584826f5f0c6925320_r1.1%20%20%20solitair%20slank-0.jpg",
+    "changed": false
+  }
+}

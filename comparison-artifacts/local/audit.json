@@ -1,0 +1,584 @@
+{
+  "generatedAt": "2026-08-10T14:58:52.796Z",
+  "localBase": "http://127.0.0.1:3000",
+  "pages": [
+    {
+      "viewportName": "desktop",
+      "route": "/",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "scrollHeight": 10043,
+      "h1": [
+        "The rise of a newgeneration"
+      ]
+    },
+    {
+      "viewportName": "desktop",
+      "route": "/4cs",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "scrollHeight": 5692,
+      "h1": [
+        "GIA Creators of the4C's"
+      ]
+    },
+    {
+      "viewportName": "desktop",
+      "route": "/rings",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "scrollHeight": 2692,
+      "h1": [
+        "Rings"
+      ]
+    },
+    {
+      "viewportName": "desktop",
+      "route": "/bespoke",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "scrollHeight": 2719,
+      "h1": [
+        "Bespoke Jewellery"
+      ]
+    },
+    {
+      "viewportName": "desktop",
+      "route": "/diamonds",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "scrollHeight": 13978,
+      "h1": [
+        "Diamonds"
+      ]
+    },
+    {
+      "viewportName": "desktop",
+      "route": "/about",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "scrollHeight": 4797,
+      "h1": [
+        "About tree of lifediamonds"
+      ]
+    },
+    {
+      "viewportName": "desktop",
+      "route": "/diamonds-do-good",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "scrollHeight": 3397,
+      "h1": [
+        "Diamonds doing good"
+      ]
+    },
+    {
+      "viewportName": "desktop",
+      "route": "/contact",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "scrollHeight": 2118,
+      "h1": [
+        "Get in touch"
+      ]
+    },
+    {
+      "viewportName": "desktop",
+      "route": "/unearthed-marvels",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "scrollHeight": 2402,
+      "h1": [
+        "Symbol of Love and Strength"
+      ]
+    },
+    {
+      "viewportName": "desktop",
+      "route": "/code-of-origine",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "scrollHeight": 2571,
+      "h1": [
+        "Code of origine"
+      ]
+    },
+    {
+      "viewportName": "desktop",
+      "route": "/real-rare-and-responsable",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "scrollHeight": 2870,
+      "h1": [
+        "Real, rare and responsable"
+      ]
+    },
+    {
+      "viewportName": "desktop",
+      "route": "/checkout",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "scrollHeight": 1447,
+      "h1": []
+    },
+    {
+      "viewportName": "desktop",
+      "route": "/request-for-quotation",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "scrollHeight": 2076,
+      "h1": [
+        "Request for quotation"
+      ]
+    },
+    {
+      "viewportName": "desktop",
+      "route": "/terms-and-conditions",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "scrollHeight": 6156,
+      "h1": [
+        "Terms and conditions"
+      ]
+    },
+    {
+      "viewportName": "desktop",
+      "route": "/product/K75400046",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "scrollHeight": 2489,
+      "h1": [
+        "1.06 Carat Round Diamond"
+      ]
+    },
+    {
+      "viewportName": "desktop",
+      "route": "/product/solitair-glad-fijn",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "scrollHeight": 3101,
+      "h1": [
+        "Solitair glad / fijn"
+      ]
+    },
+    {
+      "viewportName": "tablet",
+      "route": "/",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "scrollHeight": 9156,
+      "h1": [
+        "The rise of a newgeneration"
+      ]
+    },
+    {
+      "viewportName": "tablet",
+      "route": "/4cs",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "scrollHeight": 6590,
+      "h1": [
+        "GIA Creators of the4C's"
+      ]
+    },
+    {
+      "viewportName": "tablet",
+      "route": "/rings",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "scrollHeight": 4329,
+      "h1": [
+        "Rings"
+      ]
+    },
+    {
+      "viewportName": "tablet",
+      "route": "/bespoke",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "scrollHeight": 3989,
+      "h1": [
+        "Bespoke Jewellery"
+      ]
+    },
+    {
+      "viewportName": "tablet",
+      "route": "/diamonds",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "scrollHeight": 28152,
+      "h1": [
+        "Diamonds"
+      ]
+    },
+    {
+      "viewportName": "tablet",
+      "route": "/about",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "scrollHeight": 5206,
+      "h1": [
+        "About tree of lifediamonds"
+      ]
+    },
+    {
+      "viewportName": "tablet",
+      "route": "/diamonds-do-good",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "scrollHeight": 3455,
+      "h1": [
+        "Diamonds doing good"
+      ]
+    },
+    {
+      "viewportName": "tablet",
+      "route": "/contact",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "scrollHeight": 2944,
+      "h1": [
+        "Get in touch"
+      ]
+    },
+    {
+      "viewportName": "tablet",
+      "route": "/unearthed-marvels",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "scrollHeight": 3123,
+      "h1": [
+        "Symbol of Love and Strength"
+      ]
+    },
+    {
+      "viewportName": "tablet",
+      "route": "/code-of-origine",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "scrollHeight": 3046,
+      "h1": [
+        "Code of origine"
+      ]
+    },
+    {
+      "viewportName": "tablet",
+      "route": "/real-rare-and-responsable",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "scrollHeight": 3663,
+      "h1": [
+        "Real, rare and responsable"
+      ]
+    },
+    {
+      "viewportName": "tablet",
+      "route": "/checkout",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "scrollHeight": 1725,
+      "h1": []
+    },
+    {
+      "viewportName": "tablet",
+      "route": "/request-for-quotation",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "scrollHeight": 2734,
+      "h1": [
+        "Request for quotation"
+      ]
+    },
+    {
+      "viewportName": "tablet",
+      "route": "/terms-and-conditions",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "scrollHeight": 7866,
+      "h1": [
+        "Terms and conditions"
+      ]
+    },
+    {
+      "viewportName": "tablet",
+      "route": "/product/K75400046",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "scrollHeight": 4232,
+      "h1": [
+        "1.06 Carat Round Diamond"
+      ]
+    },
+    {
+      "viewportName": "tablet",
+      "route": "/product/solitair-glad-fijn",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "scrollHeight": 4554,
+      "h1": [
+        "Solitair glad / fijn"
+      ]
+    },
+    {
+      "viewportName": "mobile",
+      "route": "/",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "scrollHeight": 9680,
+      "h1": [
+        "The rise of a newgeneration"
+      ]
+    },
+    {
+      "viewportName": "mobile",
+      "route": "/4cs",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "scrollHeight": 6646,
+      "h1": [
+        "GIA Creators of the4C's"
+      ]
+    },
+    {
+      "viewportName": "mobile",
+      "route": "/rings",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "scrollHeight": 6993,
+      "h1": [
+        "Rings"
+      ]
+    },
+    {
+      "viewportName": "mobile",
+      "route": "/bespoke",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "scrollHeight": 3810,
+      "h1": [
+        "Bespoke Jewellery"
+      ]
+    },
+    {
+      "viewportName": "mobile",
+      "route": "/diamonds",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "scrollHeight": 54518,
+      "h1": [
+        "Diamonds"
+      ]
+    },
+    {
+      "viewportName": "mobile",
+      "route": "/about",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "scrollHeight": 5557,
+      "h1": [
+        "About tree of lifediamonds"
+      ]
+    },
+    {
+      "viewportName": "mobile",
+      "route": "/diamonds-do-good",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "scrollHeight": 3231,
+      "h1": [
+        "Diamonds doing good"
+      ]
+    },
+    {
+      "viewportName": "mobile",
+      "route": "/contact",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "scrollHeight": 3209,
+      "h1": [
+        "Get in touch"
+      ]
+    },
+    {
+      "viewportName": "mobile",
+      "route": "/unearthed-marvels",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "scrollHeight": 3337,
+      "h1": [
+        "Symbol of Love and Strength"
+      ]
+    },
+    {
+      "viewportName": "mobile",
+      "route": "/code-of-origine",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "scrollHeight": 2741,
+      "h1": [
+        "Code of origine"
+      ]
+    },
+    {
+      "viewportName": "mobile",
+      "route": "/real-rare-and-responsable",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "scrollHeight": 3884,
+      "h1": [
+        "Real, rare and responsable"
+      ]
+    },
+    {
+      "viewportName": "mobile",
+      "route": "/checkout",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "scrollHeight": 1907,
+      "h1": []
+    },
+    {
+      "viewportName": "mobile",
+      "route": "/request-for-quotation",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "scrollHeight": 2831,
+      "h1": [
+        "Request for quotation"
+      ]
+    },
+    {
+      "viewportName": "mobile",
+      "route": "/terms-and-conditions",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "scrollHeight": 8801,
+      "h1": [
+        "Terms and conditions"
+      ]
+    },
+    {
+      "viewportName": "mobile",
+      "route": "/product/K75400046",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "scrollHeight": 5078,
+      "h1": [
+        "1.06 Carat Round Diamond"
+      ]
+    },
+    {
+      "viewportName": "mobile",
+      "route": "/product/solitair-glad-fijn",
+      "status": 200,
+      "errors": [],
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "scrollHeight": 5517,
+      "h1": [
+        "Solitair glad / fijn"
+      ]
+    }
+  ],
+  "interactions": {
+    "mobileMenu": {
+      "expanded": "true"
+    },
+    "productCart": {
+      "drawerVisible": true
+    }
+  }
+}

@@ -1,0 +1,5 @@
+.next
+.firecrawl
+node_modules
+comparison-artifacts
+package-lock.json

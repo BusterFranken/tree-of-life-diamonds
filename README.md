@@ -1,0 +1,116 @@
+# Tree of Life Diamonds
+
+A standalone, production-oriented reconstruction of the client-owned Tree of Life Diamonds website. The application uses Next.js App Router, React, TypeScript, component-based CSS, local assets, a typed product model, and a persistent client-side cart. It has no production dependency on Webflow.
+
+## Setup
+
+Requirements: Node.js 24+ and npm 11+.
+
+```bash
+npm install
+npm run dev
+```
+
+Open `http://localhost:3000`. For a production run:
+
+```bash
+npm run build
+npm start
+```
+
+## Commands
+
+- `npm run dev` — local development server
+- `npm run build` / `npm start` — production build and server
+- `npm run format` / `npm run format:write` — formatting check or write
+- `npm run lint` — ESLint with Next.js and accessibility rules
+- `npm run typecheck` — strict TypeScript check
+- `npm test` — focused catalog unit tests
+- `npm run test:e2e` — Playwright route, responsive, interaction, commerce, and form tests
+- `npm run audit:source` — re-capture the authorized public source audit
+- `npm run audit:interactions` — run the 72-profile source/local scroll matrix plus menu, drawer, hover, focus, gallery, accordion, filter, cart, and form probes
+- `npm run audit:home-geometry` — compare computed element, text-range, image, and section geometry on the source/local home page at all three target widths
+- `npm run compare` — capture the running local app and regenerate the visual comparison report
+
+The audit commands access the public source website and are not required by the production application.
+
+## Architecture
+
+- `src/app` contains route entries, global tokens/styles, metadata, and static route generation.
+- `src/components` contains the shared header/footer, cart drawer/provider, product gallery/cards, filters, checkout/quotation, accordions, and validated forms.
+- `src/data/catalog.json` is the captured 100-diamond and 10-ring collection data.
+- `src/data/products.ts` normalizes catalog records into typed products and maps them to local assets.
+- `src/data/pages.ts` contains the editorial-page content and presentation data.
+- `public/assets` contains the authorized images, logos, icons, and typefaces served by the public site.
+- `tests` contains Playwright behavior and route coverage. `src/data/products.test.ts` checks catalog integrity and cart-price normalization inputs.
+- `scripts` contains repeatable public-source audit, catalog extraction, source interaction verification, and comparison capture tooling.
+
+Presentation, content/product data, cart state, and integration placeholders are separated so payment, inventory, CRM, and email services can be added without rebuilding the interface.
+
+## Routes
+
+Primary routes:
+
+- `/`, `/4cs`
+- `/rings`, `/bespoke`, `/diamonds`
+- `/about`, `/diamonds-do-good`, `/contact`
+- `/unearthed-marvels`, `/code-of-origine`, `/real-rare-and-responsable`
+- `/checkout`, `/request-for-quotation`, `/terms-and-conditions`
+- `/product/[slug]` for every captured product (100 diamonds and 10 rings)
+
+All catalog and product routes are statically generated. Collection cards and product pages use the same local product records.
+
+## Commerce and integrations
+
+The cart supports add, remove, quantity changes, totals, an empty state, Escape-to-close, focus handoff, and local persistence under `tree-of-life-cart-v1`. Ring variants store the selected size as part of the line-item identity.
+
+Checkout is deliberately a safe demonstration: its provider-shaped fields validate customer, shipping, and test payment data locally and display the cart order summary, but the values are never transmitted or retained and no order is placed. Contact, newsletter, and quotation forms validate locally and show accessible success/error feedback without sending messages.
+
+No environment variables are currently required. Future adapters should be placed behind server-only modules and configured with variables such as:
+
+- `PAYMENT_PROVIDER_SECRET` / `NEXT_PUBLIC_PAYMENT_PROVIDER_KEY`
+- `EMAIL_PROVIDER_TOKEN` and destination configuration
+- inventory or CRM API credentials
+
+Do not enable live payments or messages without client credentials, server-side verification, idempotency, monitoring, and explicit acceptance testing.
+
+## Verification artifacts
+
+`comparison-artifacts/index.html` is the reviewable side-by-side source/local report. It contains 48 local and 48 source full-page captures at approximately 1440, 768, and 390 pixels, plus interaction screenshots. Structured reports live in:
+
+- `comparison-artifacts/source/audit.json`
+- `comparison-artifacts/source/verified-interactions.json`
+- `comparison-artifacts/local/audit.json`
+- `comparison-artifacts/detailed/detailed-interactions.json`
+- `comparison-artifacts/detailed/home-geometry.json`
+
+The local audit covers 48 route/viewport combinations and records status, overflow, document geometry, headings, and browser console errors. The Playwright suite covers the complete principal-route matrix plus navigation, the fixed header under slow/fast/reversed wheel input, cart persistence and arithmetic, hostile/legacy-cart canonicalization, quantity boundaries, filters/reset/empty states, product gallery and accordions, no-write form demonstrations, and keyboard use. The detailed interaction artifact records 12 wheel cadences on both sites at all three viewports (72 profiles) and frame-by-frame menu/cart states. Required audit probes fail with a nonzero exit code when a probe errors rather than silently producing a partial pass.
+
+To regenerate after starting the production server:
+
+```bash
+npm run compare
+npm run audit:home-geometry
+npm run audit:interactions
+npm run test:e2e
+```
+
+## Deliberate deviations and source issues
+
+- The public diamond product template displays a visible `BlobNotFound` response where its primary media should appear, and its representative certificate PDF returns HTTP 404. The reconstruction uses the source collection's locally stored diamond image and links to GIA's report-check page so production pages do not ship with broken assets. The source errors are not reproduced as defects.
+- The original contains apparent wording mistakes including “Unhearted marvels,” “Code of Origine,” “responsable,” “authenticand,” “diamondorigine,” “bullit proof,” “anatural,” “Briliance,” and several spacing/grammar mistakes. Visible wording was kept rather than silently corrected.
+- The source contact form requires four text fields but labels the second as Email while using `type="text"`. The reconstruction uses semantic `type="email"` and requires first name, email, and message for accessible, useful validation.
+- The source probe did not close the mobile navigation or cart drawer with Escape. The reconstruction restores focus to the opener after Escape as a deliberate keyboard-accessibility improvement.
+- Webflow's checkout/payment UI cannot complete without live commerce credentials. The reconstruction intentionally provides a non-transactional adapter boundary and never submits a real payment.
+- The “Code of origine” film is a public 153 MB Dropbox asset used by the source. It remains a nonessential streamed media dependency with `preload="none"`; all essential page imagery, fonts, icons, catalog data, and runtime behavior are local and independent of Webflow.
+- The source uses Lenis/GSAP/Webflow motion. Smooth scroll, menu/cart transitions, hover color, responsive states, and reduced-motion handling were directly exercised and measured; the standalone implementation uses equivalent React/CSS behavior instead of importing those runtimes.
+
+## Source behaviors not directly verified
+
+- A real source contact/newsletter/quotation submission was not performed because that could send a real client message. Constraints, focus behavior, invalid form state, and local safe-demo submissions were tested without network writes.
+- No payment, tax, shipping-rate, inventory, or order completion was attempted because no client credentials or safe test provider were configured.
+- The source representative ring page exposed no visible next-arrow in the automated desktop probe, so a source image-change transition could not be confirmed. The local gallery was directly tested with its publicly served images.
+- Physical iOS/Android inertial touch scrolling could not be exercised because no hardware device is connected. Chromium directly exercised the required viewport widths, wheel cadences, keyboard, pointer, focus, and DOM behavior.
+- Source mobile Jewellery submenu content did not become visible after the observable click in the automated probe. The closed top-level menu state and its animation were directly recorded; no hidden behavior is claimed for the submenu.
+
+These limits do not affect the verified local interaction suite; they identify only source-side behaviors that could not be safely or conclusively observed.
