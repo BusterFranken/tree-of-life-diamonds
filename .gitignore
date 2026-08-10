@@ -1,5 +1,7 @@
 .firecrawl/
 .worktrees/
+comparison-artifacts/visual/runs/
+comparison-artifacts/visual/latest/
 .next/
 node_modules/
 coverage/

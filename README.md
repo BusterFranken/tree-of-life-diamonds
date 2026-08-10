@@ -31,8 +31,12 @@ npm start
 - `npm run audit:interactions` — run the 72-profile source/local scroll matrix plus menu, drawer, hover, focus, gallery, accordion, filter, cart, and form probes
 - `npm run audit:home-geometry` — compare computed element, text-range, image, and section geometry on the source/local home page at all three target widths
 - `npm run compare` — capture the running local app and regenerate the visual comparison report
+- `npm run visual:check` — capture matching source/local browser contexts, write strict pixel diffs, and exit nonzero for every unmasked mismatch
+- `npm run visual:report` — regenerate `comparison-artifacts/visual/latest/index.html` from the most recent visual run
 
 The audit commands access the public source website and are not required by the production application.
+
+The visual harness defaults to the authorized Webflow source and `http://127.0.0.1:3000` locally; override either with `SOURCE_URL` or `LOCAL_URL`. Every capture pins device scale factor 1, light color scheme, `en-US`, UTC, reduced motion, disabled animations, font readiness, and CSS-scale screenshots. Generated run artifacts live below `comparison-artifacts/visual/runs/`, while the browser-readable latest report is `comparison-artifacts/visual/latest/index.html`. A source interaction control that cannot be exposed is recorded as an explicit skipped case with its reason; it is never silently omitted.
 
 ## Architecture
 
