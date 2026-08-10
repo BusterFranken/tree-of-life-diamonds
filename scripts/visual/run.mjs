@@ -133,7 +133,7 @@ async function runCase({
     return {
       ...visualCase,
       status: comparison.passed ? "passed" : "failed",
-      capture: source.capture,
+      capture: captureMetadata(source.capture, local.capture),
       masks,
       diff: {
         mismatchPixels: comparison.mismatchPixels,
@@ -152,6 +152,10 @@ async function runCase({
       capture: { ...STABLE_CAPTURE, fontsReady: false },
     };
   }
+}
+
+function captureMetadata(source, local) {
+  return { ...source, source, local };
 }
 
 function skippedCase(visualCase, capture, side, fallbackCapture) {

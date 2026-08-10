@@ -36,21 +36,20 @@ export async function captureVisualPage({ browser, base, visualCase, side }) {
       waitUntil: "networkidle",
       timeout: 120_000,
     });
-    if (side === "source" && (!response || !response.ok())) {
-      return {
-        skipped: true,
-        reason: `source response was ${response?.status() ?? "unavailable"}`,
-        capture: { ...STABLE_CAPTURE, fontsReady: false, viewport },
-      };
+    if (!response || !response.ok()) {
+      const reason = `${side} response was ${response?.status() ?? "unavailable"}`;
+      if (side === "source") {
+        return {
+          skipped: true,
+          reason,
+          capture: { ...STABLE_CAPTURE, fontsReady: false, viewport },
+        };
+      }
+      throw new Error(reason);
     }
-    await page.evaluate(async () => document.fonts.ready);
+    await waitForSettledRender(page);
     await page.addStyleTag({ content: DISABLE_MOTION });
-    await page.evaluate(
-      () =>
-        new Promise((resolve) =>
-          requestAnimationFrame(() => resolve(undefined)),
-        ),
-    );
+    await waitForSettledRender(page);
 
     const state = await applyVisualState(page, visualCase, side);
     if (!state.applied) {
@@ -60,6 +59,7 @@ export async function captureVisualPage({ browser, base, visualCase, side }) {
         capture: { ...STABLE_CAPTURE, fontsReady: true, viewport },
       };
     }
+    await waitForSettledRender(page);
 
     const png = await page.screenshot({
       fullPage: true,
@@ -130,6 +130,7 @@ async function applyVisualState(page, visualCase, side) {
             : ['button[aria-label="menu"]'],
           "menu control",
         );
+        await waitForSemanticState(page, "menu-open", side);
         return { applied: true };
       case "cart-empty":
         await clickFirstVisible(
@@ -142,16 +143,18 @@ async function applyVisualState(page, visualCase, side) {
             : ['button[aria-label^="Open "][aria-label*="cart"]'],
           "empty-cart control",
         );
+        await waitForSemanticState(page, "cart-empty", side);
         return { applied: true };
       case "cart-product":
         await selectThenAddProduct(page, side);
+        await waitForSemanticState(page, "cart-product", side);
         return { applied: true };
       case "filter-open":
         if (side === "source") {
           await clickFirstVisible(
             page,
-            [".filter_select"],
-            "source filter control",
+            [".filter_select:has-text('CARAT')"],
+            "source CARAT filter control",
           );
         } else {
           await clickFirstVisible(
@@ -162,12 +165,18 @@ async function applyVisualState(page, visualCase, side) {
             ],
             "local filter control",
           );
+          await waitForFirstVisible(
+            page,
+            ["button:has-text('CARAT')"],
+            "local carat filter",
+          );
           await clickFirstVisible(
             page,
             ["button:has-text('CARAT')"],
             "local carat filter",
           );
         }
+        await waitForSemanticState(page, "filter-open", side);
         return { applied: true };
       case "gallery-next":
         await clickFirstVisible(
@@ -177,6 +186,7 @@ async function applyVisualState(page, visualCase, side) {
             : ['button[aria-label*="next" i]', 'button:has-text("Next")'],
           "gallery next control",
         );
+        await waitForSemanticState(page, "gallery-next", side);
         return { applied: true };
       case "accordion-open":
         await clickFirstVisible(
@@ -189,9 +199,11 @@ async function applyVisualState(page, visualCase, side) {
               ],
           "size and fit accordion",
         );
+        await waitForSemanticState(page, "accordion-open", side);
         return { applied: true };
       case "invalid-form":
         await revealInvalidForm(page);
+        await waitForSemanticState(page, "invalid-form", side);
         return { applied: true };
       default:
         return {
@@ -221,6 +233,13 @@ async function selectThenAddProduct(page, side) {
     values.find((option) => option === "52") ?? values.find(Boolean);
   if (!value) throw new Error("size selector had no option");
   await select.selectOption(value);
+  await page.waitForFunction(
+    (selected) =>
+      [...document.querySelectorAll("select")].some(
+        (element) => element.value === selected,
+      ),
+    value,
+  );
   await clickFirstVisible(
     page,
     side === "source"
@@ -238,10 +257,88 @@ async function revealInvalidForm(page) {
   await form.evaluate((element) => element.reportValidity());
 }
 
+async function waitForSemanticState(page, state, side) {
+  await page.waitForFunction(
+    ({ expectedState, captureSide }) => {
+      if (document.body.dataset.visualState === expectedState) return true;
+      const isVisible = (selector) => {
+        const element = document.querySelector(selector);
+        if (!element) return false;
+        const style = getComputedStyle(element);
+        return style.display !== "none" && style.visibility !== "hidden";
+      };
+
+      switch (expectedState) {
+        case "menu-open":
+          return (
+            Boolean(
+              document.querySelector(
+                '[aria-label="menu"][aria-expanded="true"]',
+              ),
+            ) ||
+            isVisible(
+              captureSide === "source"
+                ? ".navbar2_menu.w--open"
+                : ".main-nav.open",
+            )
+          );
+        case "cart-empty":
+        case "cart-product":
+          return isVisible(
+            captureSide === "source"
+              ? ".w-commerce-commercecartcontainerwrapper"
+              : '[role="dialog"]',
+          );
+        case "gallery-next":
+          return Boolean(
+            document.querySelector(
+              '.w-slider-dot.w-active, [data-gallery-active="next"]',
+            ),
+          );
+        case "filter-open":
+          if (captureSide === "source") {
+            return [...document.querySelectorAll(".filter_select")].some(
+              (element) =>
+                element.textContent?.trim().toUpperCase() === "CARAT" &&
+                element.getAttribute("aria-expanded") === "true",
+            );
+          }
+          return isVisible('[aria-label="Minimum carat"]');
+        case "accordion-open":
+          return Boolean(
+            document.querySelector(
+              '[aria-expanded="true"], [data-accordion-open="true"]',
+            ),
+          );
+        case "invalid-form":
+          return Boolean(document.querySelector("form :invalid"));
+        default:
+          return false;
+      }
+    },
+    { expectedState: state, captureSide: side },
+    { timeout: 5_000 },
+  );
+}
+
+async function waitForSettledRender(page) {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  });
+}
+
 async function clickFirstVisible(page, selectors, label) {
   const target = await firstVisible(page, selectors);
   if (!target) throw new Error(`${label} was not visible`);
   await target.click();
+}
+
+async function waitForFirstVisible(page, selectors, label) {
+  const target = page.locator(selectors.join(", ")).first();
+  await target.waitFor({ state: "visible", timeout: 5_000 });
+  if (!(await target.isVisible())) throw new Error(`${label} was not visible`);
 }
 
 async function firstVisible(page, selectors) {
