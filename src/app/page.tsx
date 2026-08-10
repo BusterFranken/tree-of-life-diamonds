@@ -6,7 +6,7 @@ import { diamonds, rings } from "@/data/products";
 export default function HomePage() {
   return (
     <main>
-      <section className="home-hero">
+      <section className="home-hero" data-visual="hero">
         <div>
           <h1>
             The rise of a new
@@ -15,7 +15,7 @@ export default function HomePage() {
           </h1>
         </div>
       </section>
-      <section className="story-section">
+      <section className="story-section" data-visual="story">
         <div className="story-intro">
           <h2>
             Each tree of life
@@ -69,11 +69,10 @@ export default function HomePage() {
         href="/rings"
         products={rings.slice(0, 8)}
       />
-      <section className="quote-banner">
+      <section className="quote-banner" data-visual="editorial-media">
         <blockquote>
-          “De eer is de <em>diamand</em> die de <em>deugd</em>
-          <br />
-          om haar vinger draagt.”
+          &quot;De eer is de <em>diamand</em> die de <em>deugd</em> om haar
+          vinger draagt.&quot;
         </blockquote>
         <span>Voltaire – Filosoof</span>
       </section>
@@ -81,7 +80,7 @@ export default function HomePage() {
         <h2>
           This is what <em>makes us special</em>
         </h2>
-        <div className="special-grid">
+        <div className="special-grid" data-visual="feature-grid">
           <Feature number="01" title="Tree of life diamonds">
             New generation diamonds with unique blockchain provenance from Tracr
             and internationally indisputable GIA certificates.
@@ -101,15 +100,23 @@ export default function HomePage() {
           </Feature>
         </div>
       </section>
-      <section className="testimonials">
+      <section className="testimonials" data-visual="testimonial">
         <h2>
           What our <em>customers</em> say
         </h2>
         {[1, 2, 3].map((value) => (
-          <blockquote key={value}>
-            “Lorem Ipsum is simply dummy text of the printing and typesetting
-            industry.”<small>Jenny Wilson</small>
-          </blockquote>
+          <article className="testimonial-card" key={value}>
+            <Image
+              src="/assets/66b0c131a7c86290e8d05a45_profile-img.png"
+              alt=""
+              width={80}
+              height={80}
+            />
+            <blockquote>
+              “Lorem Ipsum is simply dummy text of the printing and typesetting
+              industry.”<small>Jenny Wilson</small>
+            </blockquote>
+          </article>
         ))}
       </section>
     </main>
@@ -130,7 +137,10 @@ function StoryBlock({
   reverse?: boolean;
 }) {
   return (
-    <article className={reverse ? "story-block reverse" : "story-block"}>
+    <article
+      className={reverse ? "story-block reverse" : "story-block"}
+      data-visual="story"
+    >
       <div>
         <h3>{title}</h3>
         <p>{children}</p>

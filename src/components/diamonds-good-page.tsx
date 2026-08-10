@@ -6,23 +6,23 @@ const lorem =
 export function DiamondsGoodPage() {
   return (
     <main className="good-page">
-      <section className="good-intro">
-        <div className="good-heading">
-          <h1>
-            Diamonds doing <em>good</em>
-          </h1>
-          <div>
-            <p>
-              When you buy a diamond of known origine you have a directinpact on
-              the development of communities in that country.
-            </p>
-            <p>
-              This helps millions of peopleproviding jobs, building
-              infrastructure, educating young people , bringing health systemsto
-              whole populations
-            </p>
-          </div>
+      <section className="good-intro" data-visual="hero">
+        <h1>
+          Diamonds doing <em>good</em>
+        </h1>
+        <div>
+          <p>
+            When you buy a diamond of known origine you have a directinpact on
+            the development of communities in that country.
+          </p>
+          <p>
+            This helps millions of peopleproviding jobs, building
+            infrastructure, educating young people , bringing health systemsto
+            whole populations
+          </p>
         </div>
+      </section>
+      <section className="good-video" data-visual="editorial-media">
         <video controls preload="metadata">
           <source
             src="https://www.dropbox.com/scl/fi/ori3sqdv4yvmdos7yysml/PROMO-VIDEO-TREE-OF-LIFE.mp4?rlkey=2iw4825zczscdfqj3udb80axi&st=swbbgsuy&raw=1"
@@ -30,7 +30,7 @@ export function DiamondsGoodPage() {
           />
         </video>
       </section>
-      <section className="good-story">
+      <section className="good-story" data-visual="story">
         <article>
           <h2>
             The story of <em>your</em> diamond

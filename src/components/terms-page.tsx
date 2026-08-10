@@ -43,23 +43,25 @@ const sections = [
 export function TermsPage() {
   return (
     <main className="terms-page">
-      <h1>
-        Terms and <em>conditions</em>
-      </h1>
-      <h2>Verkoopsvoorwaarden Bridgingz B.V. handelsnaam BrillianceTrade</h2>
-      <p>
-        De volgende voorwaarden zijn van toepassing op de verkoop van goederen
-        en diensten van Bridgingz B.V. c.q. www.brilliancetrade.com De
-        overeenkomst tussen u en Bridgingz B.V / handelsnaam Brilliancetrade
-      </p>
-      {sections.map(([title, body]) => (
-        <section key={title}>
-          <h2>{title}</h2>
-          {body.split("\n\n").map((paragraph) => (
-            <p key={paragraph}>{paragraph}</p>
-          ))}
-        </section>
-      ))}
+      <section className="terms-hero" data-visual="hero">
+        <h1>
+          Terms and <em>conditions</em>
+        </h1>
+      </section>
+      <section className="terms-content" data-visual="story">
+        <h2>Verkoopsvoorwaarden Bridgingz B.V. handelsnaam BrillianceTrade</h2>
+        <p>
+          De volgende voorwaarden zijn van toepassing op de verkoop van goederen
+          en diensten van Bridgingz B.V. c.q. www.brilliancetrade.com De
+          overeenkomst tussen u en Bridgingz B.V / handelsnaam Brilliancetrade
+        </p>
+        {sections.map(([title, body]) => (
+          <section key={title}>
+            <h2>{title}</h2>
+            <p>{body}</p>
+          </section>
+        ))}
+      </section>
     </main>
   );
 }

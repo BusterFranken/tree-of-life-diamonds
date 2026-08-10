@@ -3,7 +3,7 @@ import Image from "next/image";
 export function AboutPage() {
   return (
     <main className="about-page">
-      <section className="about-hero">
+      <section className="about-hero" data-visual="hero">
         <h1>
           <em>About</em> tree of life
           <br />
@@ -46,7 +46,7 @@ export function AboutPage() {
         </div>
       </section>
 
-      <section className="about-partners">
+      <section className="about-partners" data-visual="feature-grid">
         <div>
           <h2>
             This is what <em>makes us special</em>
@@ -94,7 +94,7 @@ export function AboutPage() {
         </div>
       </section>
 
-      <section className="about-banner">
+      <section className="about-banner" data-visual="editorial-media">
         <h2>
           Lorem Ipsum is
           <br />
@@ -102,7 +102,7 @@ export function AboutPage() {
         </h2>
       </section>
 
-      <section className="about-service-panel">
+      <section className="about-service-panel" data-visual="story">
         <h2>
           White glove
           <br />
