@@ -73,6 +73,27 @@ const caratFilterCase = {
   state: "filter-open" as const,
 };
 
+const galleryAdvanceCase = {
+  id: "product-desktop-gallery-next-active-dot",
+  route: "/gallery-active-dot",
+  viewport: "desktop" as const,
+  state: "gallery-next" as const,
+};
+
+const cartProductCase = {
+  id: "product-desktop-cart-product-visible-empty-cart",
+  route: "/product/fixture-product",
+  viewport: "desktop" as const,
+  state: "cart-product" as const,
+};
+
+const scopedAccordionCase = {
+  id: "product-desktop-accordion-open-scoped",
+  route: "/accordion-scoped",
+  viewport: "desktop" as const,
+  state: "accordion-open" as const,
+};
+
 let source: FixtureServer;
 let local: FixtureServer;
 
@@ -107,6 +128,8 @@ test("visual harness waits for fonts and captures source and local with identica
       animations: "disabled",
       fontsReady: true,
       scale: "css",
+      source: stableCapture(),
+      local: stableCapture(),
     },
   });
 });
@@ -220,6 +243,48 @@ test("visual harness opens the named CARAT filter on both source and local", asy
   await expectCapturedPixelToBeBlack(result, root, "local");
 });
 
+test("visual harness waits for a gallery advance beyond an already-active initial dot", async () => {
+  const root = await outputRoot();
+  const result = await runHarness({
+    cases: [galleryAdvanceCase],
+    sourceBase: source.url,
+    localBase: local.url,
+    outputRoot: root,
+  });
+
+  expect(result.exitCode).toBe(0);
+  await expectCapturedPixelToBeBlack(result, root, "source");
+  await expectCapturedPixelToBeBlack(result, root, "local");
+});
+
+test("visual harness rejects an initially visible empty cart until the selected product is added", async () => {
+  const root = await outputRoot();
+  const result = await runHarness({
+    cases: [cartProductCase],
+    sourceBase: source.url,
+    localBase: local.url,
+    outputRoot: root,
+  });
+
+  expect(result.exitCode).toBe(0);
+  await expectCapturedPixelToBeBlack(result, root, "source");
+  await expectCapturedPixelToBeBlack(result, root, "local");
+});
+
+test("visual harness waits for the target accordion instead of an unrelated expanded control", async () => {
+  const root = await outputRoot();
+  const result = await runHarness({
+    cases: [scopedAccordionCase],
+    sourceBase: source.url,
+    localBase: local.url,
+    outputRoot: root,
+  });
+
+  expect(result.exitCode).toBe(0);
+  await expectCapturedPixelToBeBlack(result, root, "source");
+  await expectCapturedPixelToBeBlack(result, root, "local");
+});
+
 async function outputRoot() {
   return mkdtemp(path.join(tmpdir(), "tree-of-life-visual-harness-"));
 }
@@ -252,6 +317,12 @@ async function expectCompleteArtifacts(
   root: string,
 ) {
   const visualCase = result.cases[0];
+  expect(Object.keys(visualCase.artifacts).sort()).toEqual([
+    "diff",
+    "local",
+    "overlay",
+    "source",
+  ]);
   for (const artifact of Object.values(visualCase.artifacts)) {
     const buffer = await readFile(path.join(root, result.runId, artifact));
     expect(buffer.length).toBeGreaterThan(0);
@@ -266,6 +337,21 @@ async function expectCompleteArtifacts(
   ).resolves.toContain(result.runId);
 }
 
+function stableCapture() {
+  return {
+    deviceScaleFactor: 1,
+    colorScheme: "light",
+    locale: "en-US",
+    timezoneId: "UTC",
+    reducedMotion: "reduce",
+    animations: "disabled",
+    caret: "hide",
+    scale: "css",
+    fontsReady: true,
+    viewport: { width: 1440, height: 1000 },
+  };
+}
+
 async function expectCapturedPixelToBeBlack(
   result: Awaited<ReturnType<typeof runHarness>>,
   root: string,
@@ -277,7 +363,10 @@ async function expectCapturedPixelToBeBlack(
       path.join(root, result.runId, visualCase.artifacts[artifact]),
     ),
   );
-  expect([...png.data.subarray(0, 3)]).toEqual([0, 0, 0]);
+  const offset =
+    (Math.min(100, png.height - 1) * png.width + Math.min(100, png.width - 1)) *
+    4;
+  expect([...png.data.subarray(offset, offset + 3)]).toEqual([0, 0, 0]);
 }
 
 async function startFixtureServer(
@@ -295,10 +384,13 @@ async function startFixtureServer(
       request.url === "/missing-local-menu" && kind === "source";
     const delayedState = delayedStateMarkup(request.url, kind);
     const filter = filterMarkup(request.url, kind);
+    const gallery = galleryMarkup(request.url, kind);
+    const cart = cartMarkup(request.url, kind);
+    const accordion = accordionMarkup(request.url, kind);
     response.end(`<!doctype html><html><head><style>
       html,body{margin:0;background:${isDifferent ? "#000" : "#fff"};color:#111;font:16px Arial,sans-serif}
       main{width:100%;height:1200px;padding:24px;box-sizing:border-box}
-    </style></head><body>${sourceOnlyMenu ? '<button aria-label="menu" aria-expanded="false">Menu</button><script>document.querySelector("button").addEventListener("click",()=>{document.body.dataset.visualState="menu-open";document.querySelector("button").setAttribute("aria-expanded","true")})</script>' : ""}${delayedState}${filter}<main>Visual harness fixture</main></body></html>`);
+    </style></head><body>${sourceOnlyMenu ? '<button aria-label="menu" aria-expanded="false">Menu</button><script>document.querySelector("button").addEventListener("click",()=>{document.body.dataset.visualState="menu-open";document.querySelector("button").setAttribute("aria-expanded","true")})</script>' : ""}${delayedState}${filter}${gallery}${cart}${accordion}<main>Visual harness fixture</main></body></html>`);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
@@ -334,7 +426,15 @@ function delayedStateMarkup(url: string | undefined, kind: "source" | "local") {
   }[url ?? ""];
   if (!states) return "";
   const control = states[kind];
-  return `${control}<script>document.querySelector('button').addEventListener('click',()=>setTimeout(()=>{document.body.dataset.visualState='${states.state}';document.body.style.background='#000';document.querySelector('button').setAttribute('aria-expanded','true')},120))</script>`;
+  const galleryMarker =
+    states.state === "gallery-next"
+      ? '<span class="w-slider-dot w-active" data-gallery-index="0"></span>'
+      : "";
+  const galleryAdvance =
+    states.state === "gallery-next"
+      ? "document.querySelector('.w-slider-dot').dataset.galleryIndex='1';"
+      : "";
+  return `${control}${galleryMarker}<script>document.querySelector('button').addEventListener('click',()=>setTimeout(()=>{document.body.dataset.visualState='${states.state}';document.body.style.background='#000';${galleryAdvance}document.querySelector('button').setAttribute('aria-expanded','true')},120))</script>`;
 }
 
 function filterMarkup(url: string | undefined, kind: "source" | "local") {
@@ -344,6 +444,33 @@ function filterMarkup(url: string | undefined, kind: "source" | "local") {
       ? '<button class="filter_select">DIAMOND SHAPE</button><button class="filter_select">CARAT</button>'
       : '<button aria-label="SORT & FILTER">SORT & FILTER</button><button>CARAT</button>';
   return `${controls}<script>[...document.querySelectorAll('button')].forEach(button=>button.addEventListener('click',()=>{if(button.textContent.trim()==='CARAT'){setTimeout(()=>{document.body.dataset.visualState='filter-open';button.setAttribute('aria-expanded','true');document.body.style.background='#000';document.body.style.color='#000';document.querySelectorAll('button').forEach(control=>control.style.display='none')},120)}}))</script>`;
+}
+
+function galleryMarkup(url: string | undefined, kind: "source" | "local") {
+  if (url !== "/gallery-active-dot") return "";
+  const control =
+    kind === "source"
+      ? '<button class="w-slider-arrow-right">Next</button>'
+      : '<button aria-label="next image">Next</button>';
+  return `${control}<span class="w-slider-dot w-active"></span><span class="w-slider-dot"></span><script>document.querySelector('button').addEventListener('click',()=>setTimeout(()=>{const dots=document.querySelectorAll('.w-slider-dot');dots[0].classList.remove('w-active');dots[1].classList.add('w-active');document.body.style.background='#000'},120))</script>`;
+}
+
+function cartMarkup(url: string | undefined, kind: "source" | "local") {
+  if (url !== "/product/fixture-product") return "";
+  const control =
+    kind === "source"
+      ? '<h1>Fixture Product</h1><select><option value="52">52</option></select><button class="w-commerce-commerceaddtocartbutton">Add to Cart</button><div class="w-commerce-commercecartcontainerwrapper" role="dialog">Empty</div>'
+      : '<h1>Fixture Product</h1><select><option value="52">52</option></select><button>Add to Cart</button><div role="dialog">Empty</div>';
+  return `${control}<script>document.querySelector('button').addEventListener('click',()=>setTimeout(()=>{const cart=document.querySelector('[role="dialog"]');cart.innerHTML='<span data-cart-product="Fixture Product">Fixture Product</span><span data-cart-count="1">1</span>';document.body.style.background='#000';document.body.style.color='#000';document.querySelectorAll('button,select').forEach(control=>control.style.display='none')},120))</script>`;
+}
+
+function accordionMarkup(url: string | undefined, kind: "source" | "local") {
+  if (url !== "/accordion-scoped") return "";
+  const target =
+    kind === "source"
+      ? '<button class="product-info-wrapper" aria-expanded="false">Size & fit</button>'
+      : '<button aria-expanded="false">SIZE & FIT</button>';
+  return `<button aria-expanded="true">Unrelated expanded</button>${target}<script>document.querySelectorAll('button')[1].addEventListener('click',()=>setTimeout(()=>{const target=document.querySelectorAll('button')[1];target.setAttribute('aria-expanded','true');target.dataset.accordionOpen='true';document.body.style.background='#000';document.body.style.color='#000';document.querySelectorAll('button').forEach(control=>control.style.display='none')},120))</script>`;
 }
 
 interface FixtureServer {

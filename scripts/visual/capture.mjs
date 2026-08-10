@@ -146,8 +146,11 @@ async function applyVisualState(page, visualCase, side) {
         await waitForSemanticState(page, "cart-empty", side);
         return { applied: true };
       case "cart-product":
-        await selectThenAddProduct(page, side);
-        await waitForSemanticState(page, "cart-product", side);
+        await waitForCartProduct(
+          page,
+          await selectThenAddProduct(page, side),
+          side,
+        );
         return { applied: true };
       case "filter-open":
         if (side === "source") {
@@ -179,27 +182,32 @@ async function applyVisualState(page, visualCase, side) {
         await waitForSemanticState(page, "filter-open", side);
         return { applied: true };
       case "gallery-next":
-        await clickFirstVisible(
-          page,
-          side === "source"
-            ? [".w-slider-arrow-right", ".slick-next"]
-            : ['button[aria-label*="next" i]', 'button:has-text("Next")'],
-          "gallery next control",
-        );
-        await waitForSemanticState(page, "gallery-next", side);
+        {
+          const initialMarker = await activeGalleryMarker(page);
+          await clickFirstVisible(
+            page,
+            side === "source"
+              ? [".w-slider-arrow-right", ".slick-next"]
+              : ['button[aria-label*="next" i]', 'button:has-text("Next")'],
+            "gallery next control",
+          );
+          await waitForGalleryAdvance(page, initialMarker);
+        }
         return { applied: true };
       case "accordion-open":
-        await clickFirstVisible(
+        await waitForScopedAccordion(
           page,
-          side === "source"
-            ? [".product-info-wrapper:has-text('Size & fit')"]
-            : [
-                'button:has-text("Size & fit")',
-                'button:has-text("SIZE & FIT")',
-              ],
-          "size and fit accordion",
+          await clickFirstVisible(
+            page,
+            side === "source"
+              ? [".product-info-wrapper:has-text('Size & fit')"]
+              : [
+                  'button:has-text("Size & fit")',
+                  'button:has-text("SIZE & FIT")',
+                ],
+            "size and fit accordion",
+          ),
         );
-        await waitForSemanticState(page, "accordion-open", side);
         return { applied: true };
       case "invalid-form":
         await revealInvalidForm(page);
@@ -220,6 +228,8 @@ async function applyVisualState(page, visualCase, side) {
 }
 
 async function selectThenAddProduct(page, side) {
+  const expectedProduct = await productIdentity(page);
+  if (!expectedProduct) throw new Error("product identity was not visible");
   const select = await firstVisible(page, ["select:visible"]);
   if (!select) throw new Error("size selector was not visible");
   const values = await select
@@ -246,6 +256,125 @@ async function selectThenAddProduct(page, side) {
       ? [".w-commerce-commerceaddtocartbutton", 'input[type="submit"]']
       : ['button:has-text("Add to Cart")'],
     "add-to-cart control",
+  );
+  return expectedProduct;
+}
+
+async function productIdentity(page) {
+  const identity = await firstVisible(page, ["[data-product-identity]", "h1"]);
+  if (!identity) return null;
+  const text = await identity.textContent();
+  return text?.trim() || null;
+}
+
+async function waitForCartProduct(page, expectedProduct, side) {
+  await page.waitForFunction(
+    ({ expected, captureSide }) => {
+      const productPresent =
+        [...document.querySelectorAll("[data-cart-product]")].some(
+          (element) => element.getAttribute("data-cart-product") === expected,
+        ) ||
+        [
+          ...document.querySelectorAll(
+            captureSide === "source"
+              ? ".w-commerce-commercecartlist *"
+              : ".cart-line *",
+          ),
+        ].some((element) => element.textContent?.trim() === expected);
+      const hasPositiveCount = [
+        ...document.querySelectorAll(
+          "[data-cart-count], .w-commerce-commercecartopenlinkcount, .cart-line",
+        ),
+      ].some((element) => {
+        const count = Number(
+          element.getAttribute("data-cart-count") ??
+            element.textContent?.trim(),
+        );
+        return Number.isFinite(count)
+          ? count > 0
+          : element.classList.contains("cart-line");
+      });
+      return productPresent && hasPositiveCount;
+    },
+    { expected: expectedProduct, captureSide: side },
+    { timeout: 5_000 },
+  );
+}
+
+async function activeGalleryMarker(page) {
+  const marker = await page
+    .locator(
+      '.w-slider-dot.w-active, .slick-active, [data-gallery-active], [data-gallery-index][aria-current="true"]',
+    )
+    .evaluateAll((elements) =>
+      elements
+        .map(
+          (element, index) =>
+            element.getAttribute("data-gallery-index") ??
+            element.getAttribute("data-gallery-active") ??
+            element.getAttribute("data-slide-index") ??
+            String(
+              element.parentElement
+                ? [...element.parentElement.children].indexOf(element)
+                : index,
+            ),
+        )
+        .at(0),
+    );
+  if (!marker) throw new Error("active gallery marker was not visible");
+  return marker;
+}
+
+async function waitForGalleryAdvance(page, initialMarker) {
+  await page.waitForFunction(
+    ({ before }) => {
+      const active = document.querySelector(
+        '.w-slider-dot.w-active, .slick-active, [data-gallery-active], [data-gallery-index][aria-current="true"]',
+      );
+      if (!active) return false;
+      const marker =
+        active.getAttribute("data-gallery-index") ??
+        active.getAttribute("data-gallery-active") ??
+        active.getAttribute("data-slide-index") ??
+        String(
+          active.parentElement
+            ? [...active.parentElement.children].indexOf(active)
+            : 0,
+        );
+      return marker !== before;
+    },
+    { before: initialMarker },
+    { timeout: 5_000 },
+  );
+}
+
+async function waitForScopedAccordion(page, target) {
+  const targetId = `visual-accordion-${Date.now()}-${Math.random()}`;
+  await target.evaluate((element, id) => {
+    element.setAttribute("data-visual-harness-accordion", id);
+  }, targetId);
+  await page.waitForFunction(
+    (id) => {
+      const element = document.querySelector(
+        `[data-visual-harness-accordion="${id}"]`,
+      );
+      if (!element) return false;
+      if (
+        element.getAttribute("aria-expanded") === "true" ||
+        element.getAttribute("data-accordion-open") === "true"
+      ) {
+        return true;
+      }
+      const controlledId = element.getAttribute("aria-controls");
+      const content = controlledId
+        ? document.getElementById(controlledId)
+        : element.parentElement?.querySelector("[data-accordion-content]");
+      if (!content) return false;
+      const style = getComputedStyle(content);
+      return style.display !== "none" && style.visibility !== "hidden";
+    },
+    targetId,
+    { timeout: 5_000 },
   );
 }
 
@@ -283,17 +412,10 @@ async function waitForSemanticState(page, state, side) {
             )
           );
         case "cart-empty":
-        case "cart-product":
           return isVisible(
             captureSide === "source"
               ? ".w-commerce-commercecartcontainerwrapper"
               : '[role="dialog"]',
-          );
-        case "gallery-next":
-          return Boolean(
-            document.querySelector(
-              '.w-slider-dot.w-active, [data-gallery-active="next"]',
-            ),
           );
         case "filter-open":
           if (captureSide === "source") {
@@ -304,12 +426,6 @@ async function waitForSemanticState(page, state, side) {
             );
           }
           return isVisible('[aria-label="Minimum carat"]');
-        case "accordion-open":
-          return Boolean(
-            document.querySelector(
-              '[aria-expanded="true"], [data-accordion-open="true"]',
-            ),
-          );
         case "invalid-form":
           return Boolean(document.querySelector("form :invalid"));
         default:
@@ -333,6 +449,7 @@ async function clickFirstVisible(page, selectors, label) {
   const target = await firstVisible(page, selectors);
   if (!target) throw new Error(`${label} was not visible`);
   await target.click();
+  return target;
 }
 
 async function waitForFirstVisible(page, selectors, label) {
