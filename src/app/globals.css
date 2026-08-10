@@ -3355,7 +3355,7 @@ body:has(.home-hero) .site-header.scrolled .brand img,
 body:has(.home-hero) .site-header.scrolled .cart-trigger img,
 body:has(.editorial-page.dark) .site-header.scrolled .brand img,
 body:has(.editorial-page.dark) .site-header.scrolled .cart-trigger img {
-  filter: none !important;
+  filter: invert(0) !important;
 }
 @media (min-width: 992px) {
   .home-hero {
@@ -3893,7 +3893,7 @@ body:has(.editorial-page.dark) .site-header.scrolled .cart-trigger img {
   height: 40px;
   max-width: none;
   object-fit: contain;
-  filter: none !important;
+  filter: invert(0) !important;
 }
 .brand-logo-black,
 .cart-icon-black {
@@ -4021,7 +4021,7 @@ body:has(.editorial-page.dark) .site-header.scrolled .cart-trigger img {
   height: 28.8px;
   max-width: none;
   transform: translateY(-50%);
-  filter: none !important;
+  filter: invert(0) !important;
 }
 .cart-trigger .cart-count {
   position: absolute;

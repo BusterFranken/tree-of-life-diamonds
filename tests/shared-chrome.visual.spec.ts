@@ -24,7 +24,7 @@ for (const viewport of ["desktop", "tablet", "mobile"] as const) {
       id: `${viewport}-header-rest`,
       viewport,
       sourceSelector: ".navbar2_component",
-      localSelector: '[data-visual="header"], .site-header',
+      localSelector: '[data-visual="header"]',
     });
   });
 
@@ -33,17 +33,15 @@ for (const viewport of ["desktop", "tablet", "mobile"] as const) {
       id: `${viewport}-footer-rest`,
       viewport,
       sourceSelector: ".footer_section",
-      localSelector: '[data-visual="footer"], .site-footer',
+      localSelector: '[data-visual="footer"]',
       prepareSource: async (sourcePage) => {
         await sourcePage.addStyleTag({
-          content:
-            ".navbar2_component{display:none!important}.footer_section{position:fixed!important;inset:0 0 auto!important}",
+          content: ".navbar2_component{display:none!important}",
         });
       },
       prepareLocal: async (localPage) => {
         await localPage.addStyleTag({
-          content:
-            '[data-visual="header"]{display:none!important}[data-visual="footer"]{position:fixed!important;inset:0 0 auto!important}',
+          content: '[data-visual="header"]{display:none!important}',
         });
       },
     });
@@ -89,7 +87,7 @@ for (const viewport of ["tablet", "mobile"] as const) {
         await localPage.waitForTimeout(100);
         await localPage.getByRole("button", { name: "menu" }).click();
         await expect(
-          localPage.locator('[data-visual="mobile-menu"], .main-nav'),
+          localPage.locator('[data-visual="mobile-menu"]'),
         ).toBeVisible();
         await localPage.waitForTimeout(500);
       },
@@ -122,7 +120,7 @@ for (const viewport of ["desktop", "tablet", "mobile"] as const) {
           .getByRole("button", { name: "Open empty cart" })
           .click();
         await expect(
-          localPage.locator('[data-visual="cart-drawer"], .cart-drawer'),
+          localPage.locator('[data-visual="cart-drawer"]'),
         ).toBeVisible();
         await applyCartCapturePlate(localPage, ".cart-backdrop");
         await localPage.waitForTimeout(500);
@@ -130,6 +128,18 @@ for (const viewport of ["desktop", "tablet", "mobile"] as const) {
     });
   });
 }
+
+test("light routes initialize the dark header presentation", async ({
+  page,
+}) => {
+  await page.goto(new URL("/rings", `${LOCAL_URL}/`).toString(), {
+    waitUntil: "networkidle",
+  });
+  const header = page.locator('[data-visual="header"]');
+  await expect(header).toHaveClass(/scrolled/);
+  await expect(header).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(header).toHaveCSS("color", "rgb(18, 23, 25)");
+});
 
 interface ChromeCase {
   id: string;

@@ -32,7 +32,7 @@ export function SiteHeader() {
       const hero = document.querySelector<HTMLElement>(
         ".home-hero, .hero-section, .editorial-page.dark",
       );
-      setScrolled(scrollY >= (hero?.offsetHeight ?? innerHeight) * 0.2);
+      setScrolled(!hero || scrollY >= hero.offsetHeight * 0.2);
     };
     updateScrolled();
     addEventListener("scroll", updateScrolled, { passive: true });
