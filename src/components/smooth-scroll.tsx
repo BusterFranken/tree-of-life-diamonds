@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 
-const ease = 0.095;
+const ease = 0.1;
 
 export function SmoothScroll() {
   useEffect(() => {

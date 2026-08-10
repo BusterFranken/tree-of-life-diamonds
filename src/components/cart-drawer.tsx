@@ -65,6 +65,7 @@ export function CartDrawer() {
       <aside
         ref={drawerRef}
         className="cart-drawer"
+        data-visual="cart-drawer"
         role="dialog"
         aria-modal="true"
         aria-labelledby="cart-title"
@@ -77,7 +78,12 @@ export function CartDrawer() {
             onClick={closeCart}
             aria-label="Close cart"
           >
-            ×
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
+              <polygon
+                fill="#333333"
+                points="6.23223305 8 0.616116524 13.6161165 2.38388348 15.3838835 8 9.76776695 13.6161165 15.3838835 15.3838835 13.6161165 9.76776695 8 15.3838835 2.38388348 13.6161165 0.616116524 8 6.23223305 2.38388348 0.616116524 0.616116524 2.38388348 6.23223305 8"
+              />
+            </svg>
           </button>
         </div>
         <div className="cart-content">
