@@ -197,7 +197,7 @@ async function applyVisualState(page, visualCase, side) {
       case "accordion-open":
         await waitForScopedAccordion(
           page,
-          await clickFirstVisible(
+          await clickScopedAccordion(
             page,
             side === "source"
               ? [".product-info-wrapper:has-text('Size & fit')"]
@@ -349,33 +349,57 @@ async function waitForGalleryAdvance(page, initialMarker) {
 }
 
 async function waitForScopedAccordion(page, target) {
-  const targetId = `visual-accordion-${Date.now()}-${Math.random()}`;
-  await target.evaluate((element, id) => {
-    element.setAttribute("data-visual-harness-accordion", id);
-  }, targetId);
   await page.waitForFunction(
-    (id) => {
+    ({ targetId, controlledId, contentId }) => {
       const element = document.querySelector(
-        `[data-visual-harness-accordion="${id}"]`,
+        `[data-visual-harness-accordion="${targetId}"]`,
       );
-      if (!element) return false;
       if (
-        element.getAttribute("aria-expanded") === "true" ||
-        element.getAttribute("data-accordion-open") === "true"
+        element &&
+        element.getAttribute("aria-controls") === controlledId &&
+        (element.getAttribute("aria-expanded") === "true" ||
+          element.getAttribute("data-accordion-open") === "true")
       ) {
         return true;
       }
-      const controlledId = element.getAttribute("aria-controls");
       const content = controlledId
         ? document.getElementById(controlledId)
-        : element.parentElement?.querySelector("[data-accordion-content]");
+        : document.querySelector(
+            `[data-visual-harness-accordion-content="${contentId}"]`,
+          );
       if (!content) return false;
       const style = getComputedStyle(content);
       return style.display !== "none" && style.visibility !== "hidden";
     },
-    targetId,
+    target,
     { timeout: 5_000 },
   );
+}
+
+async function clickScopedAccordion(page, selectors, label) {
+  const target = await firstVisible(page, selectors);
+  if (!target) throw new Error(`${label} was not visible`);
+
+  const bindingId = `visual-accordion-${Date.now()}-${Math.random()}`;
+  const binding = await target.evaluate((element, id) => {
+    element.setAttribute("data-visual-harness-accordion", id);
+    const controlledId = element.getAttribute("aria-controls");
+    const scopedContent = controlledId
+      ? document.getElementById(controlledId)
+      : element.parentElement?.querySelector("[data-accordion-content]");
+    const contentId = controlledId ? null : `${id}-content`;
+    if (scopedContent && contentId) {
+      scopedContent.setAttribute(
+        "data-visual-harness-accordion-content",
+        contentId,
+      );
+    }
+    return { targetId: id, controlledId, contentId };
+  }, bindingId);
+  const handle = await target.elementHandle();
+  if (!handle) throw new Error(`${label} was detached before click`);
+  await handle.click();
+  return binding;
 }
 
 async function revealInvalidForm(page) {

@@ -94,6 +94,13 @@ const scopedAccordionCase = {
   state: "accordion-open" as const,
 };
 
+const rerenderedAccordionCase = {
+  id: "product-desktop-accordion-open-rerendered",
+  route: "/accordion-rerendered",
+  viewport: "desktop" as const,
+  state: "accordion-open" as const,
+};
+
 let source: FixtureServer;
 let local: FixtureServer;
 
@@ -285,6 +292,20 @@ test("visual harness waits for the target accordion instead of an unrelated expa
   await expectCapturedPixelToBeBlack(result, root, "local");
 });
 
+test("visual harness follows the pre-click accordion panel when the matching control rerenders", async () => {
+  const root = await outputRoot();
+  const result = await runHarness({
+    cases: [rerenderedAccordionCase],
+    sourceBase: source.url,
+    localBase: local.url,
+    outputRoot: root,
+  });
+
+  expect(result.exitCode).toBe(0);
+  await expectCapturedPixelToBeBlack(result, root, "source");
+  await expectCapturedPixelToBeBlack(result, root, "local");
+});
+
 async function outputRoot() {
   return mkdtemp(path.join(tmpdir(), "tree-of-life-visual-harness-"));
 }
@@ -465,12 +486,21 @@ function cartMarkup(url: string | undefined, kind: "source" | "local") {
 }
 
 function accordionMarkup(url: string | undefined, kind: "source" | "local") {
+  if (url === "/accordion-rerendered") return rerenderedAccordionMarkup(kind);
   if (url !== "/accordion-scoped") return "";
   const target =
     kind === "source"
       ? '<button class="product-info-wrapper" aria-expanded="false">Size & fit</button>'
       : '<button aria-expanded="false">SIZE & FIT</button>';
   return `<button aria-expanded="true">Unrelated expanded</button>${target}<script>document.querySelectorAll('button')[1].addEventListener('click',()=>setTimeout(()=>{const target=document.querySelectorAll('button')[1];target.setAttribute('aria-expanded','true');target.dataset.accordionOpen='true';document.body.style.background='#000';document.body.style.color='#000';document.querySelectorAll('button').forEach(control=>control.style.display='none')},120))</script>`;
+}
+
+function rerenderedAccordionMarkup(kind: "source" | "local") {
+  const target =
+    kind === "source"
+      ? '<button class="product-info-wrapper" aria-expanded="false" aria-controls="original-panel">Size & fit</button>'
+      : '<button aria-expanded="false" aria-controls="original-panel">SIZE & FIT</button>';
+  return `${target}<section id="original-panel" data-accordion-content style="display:none">Original panel</section><section id="replacement-panel" data-accordion-content style="display:none">Replacement panel</section><script>document.querySelector('button').addEventListener('click',()=>{const original=document.querySelector('button');original.outerHTML='${kind === "source" ? '<button class="product-info-wrapper" aria-expanded="false" aria-controls="replacement-panel">Size & fit</button>' : '<button aria-expanded="false" aria-controls="replacement-panel">SIZE & FIT</button>'}';document.querySelector('button').style.display='none';document.getElementById('original-panel').style.display='block';document.body.style.background='#000';document.body.style.color='#000'})</script>`;
 }
 
 interface FixtureServer {
