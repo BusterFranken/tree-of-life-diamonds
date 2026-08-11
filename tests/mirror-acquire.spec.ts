@@ -26,6 +26,16 @@ type AcquireMirror = (options: {
   outputRoot: string;
 }) => Promise<MirrorManifest>;
 
+type RouteDiscovery = {
+  routes: string[];
+  diagnostics: Array<{ severity: string; url: string; message: string }>;
+};
+
+type DiscoverRoutes = (options: {
+  sourceUrl: string;
+  fallbackRoutes?: string[];
+}) => Promise<RouteDiscovery>;
+
 let fixtureServer: Server;
 let externalServer: Server;
 let fixtureOrigin: string;
@@ -33,6 +43,7 @@ let externalOrigin: string;
 let outputRoot: string;
 let manifest: MirrorManifest;
 let acquireMirror: AcquireMirror;
+let discoverRoutes: DiscoverRoutes;
 
 test.beforeAll(async () => {
   externalServer = createServer((request, response) => {
@@ -212,6 +223,13 @@ test.beforeAll(async () => {
     acquireMirror: AcquireMirror;
   };
   acquireMirror = acquisition.acquireMirror;
+  const routesModuleUrl = pathToFileURL(
+    path.resolve("scripts/mirror/routes.mjs"),
+  ).href;
+  const routeDiscovery = (await import(routesModuleUrl)) as {
+    discoverRoutes: DiscoverRoutes;
+  };
+  discoverRoutes = routeDiscovery.discoverRoutes;
   manifest = await acquireMirror({
     sourceUrl: fixtureOrigin,
     routes: ["/", "/second"],
@@ -551,4 +569,164 @@ test("marks malformed encoded Webflow templates containing first-party URLs inco
       }),
     ]),
   );
+});
+
+test("rejects an external final redirect while crawling the home route", async () => {
+  let sourceOrigin = "";
+  const sourceRequests: string[] = [];
+  const redirectedServer = createServer((_request, response) => {
+    response.setHeader("content-type", "text/html; charset=utf-8");
+    response.end(`<a href="${sourceOrigin}/poisoned">Poisoned route</a>`);
+  });
+  await new Promise<void>((resolve) => {
+    redirectedServer.listen(0, "127.0.0.1", resolve);
+  });
+  const redirectedAddress = redirectedServer.address();
+  if (!redirectedAddress || typeof redirectedAddress === "string") {
+    throw new Error("Redirect fixture did not expose a TCP port");
+  }
+  const redirectedOrigin = `http://127.0.0.1:${redirectedAddress.port}`;
+
+  const sourceServer = createServer((request, response) => {
+    const pathname = new URL(request.url ?? "/", "http://source.test").pathname;
+    sourceRequests.push(pathname);
+    if (pathname === "/sitemap.xml") {
+      response.statusCode = 404;
+      response.end("missing");
+      return;
+    }
+    if (pathname === "/") {
+      response.statusCode = 302;
+      response.setHeader("location", `${redirectedOrigin}/outside-home`);
+      response.end();
+      return;
+    }
+    if (pathname === "/good" || pathname === "/poisoned") {
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.end(`<p>${pathname}</p>`);
+      return;
+    }
+    response.statusCode = 404;
+    response.end("missing");
+  });
+  await new Promise<void>((resolve) => {
+    sourceServer.listen(0, "127.0.0.1", resolve);
+  });
+  const sourceAddress = sourceServer.address();
+  if (!sourceAddress || typeof sourceAddress === "string") {
+    throw new Error("Source fixture did not expose a TCP port");
+  }
+  sourceOrigin = `http://127.0.0.1:${sourceAddress.port}`;
+
+  try {
+    const discovery = await discoverRoutes({
+      sourceUrl: sourceOrigin,
+      fallbackRoutes: ["/good"],
+    });
+
+    expect(discovery.diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          severity: "error",
+          url: `${sourceOrigin}/`,
+          message: expect.stringMatching(
+            /external.*redirect|redirect.*external/i,
+          ),
+        }),
+      ]),
+    );
+    expect(discovery.routes).not.toContain("/poisoned");
+    expect(sourceRequests).not.toContain("/poisoned");
+    expect(sourceRequests).toContain("/good");
+  } finally {
+    await Promise.all(
+      [sourceServer, redirectedServer].map(
+        (server) =>
+          new Promise<void>((resolve, reject) => {
+            server.close((error) => (error ? reject(error) : resolve()));
+          }),
+      ),
+    );
+  }
+});
+
+test("rejects an external final redirect while fetching the sitemap", async () => {
+  let sourceOrigin = "";
+  const sourceRequests: string[] = [];
+  const redirectedServer = createServer((_request, response) => {
+    response.setHeader("content-type", "application/xml");
+    response.end(
+      `<urlset><url><loc>${sourceOrigin}/poisoned</loc></url></urlset>`,
+    );
+  });
+  await new Promise<void>((resolve) => {
+    redirectedServer.listen(0, "127.0.0.1", resolve);
+  });
+  const redirectedAddress = redirectedServer.address();
+  if (!redirectedAddress || typeof redirectedAddress === "string") {
+    throw new Error("Redirect fixture did not expose a TCP port");
+  }
+  const redirectedOrigin = `http://127.0.0.1:${redirectedAddress.port}`;
+
+  const sourceServer = createServer((request, response) => {
+    const pathname = new URL(request.url ?? "/", "http://source.test").pathname;
+    sourceRequests.push(pathname);
+    if (pathname === "/sitemap.xml") {
+      response.statusCode = 302;
+      response.setHeader("location", `${redirectedOrigin}/outside-sitemap`);
+      response.end();
+      return;
+    }
+    if (pathname === "/") {
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.end('<a href="/good">Good route</a>');
+      return;
+    }
+    if (pathname === "/good" || pathname === "/poisoned") {
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.end(`<p>${pathname}</p>`);
+      return;
+    }
+    response.statusCode = 404;
+    response.end("missing");
+  });
+  await new Promise<void>((resolve) => {
+    sourceServer.listen(0, "127.0.0.1", resolve);
+  });
+  const sourceAddress = sourceServer.address();
+  if (!sourceAddress || typeof sourceAddress === "string") {
+    throw new Error("Source fixture did not expose a TCP port");
+  }
+  sourceOrigin = `http://127.0.0.1:${sourceAddress.port}`;
+
+  try {
+    const discovery = await discoverRoutes({
+      sourceUrl: sourceOrigin,
+      fallbackRoutes: [],
+    });
+
+    expect(discovery.diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          severity: "error",
+          url: `${sourceOrigin}/sitemap.xml`,
+          message: expect.stringMatching(
+            /external.*redirect|redirect.*external/i,
+          ),
+        }),
+      ]),
+    );
+    expect(discovery.routes).toContain("/good");
+    expect(discovery.routes).not.toContain("/poisoned");
+    expect(sourceRequests).not.toContain("/poisoned");
+  } finally {
+    await Promise.all(
+      [sourceServer, redirectedServer].map(
+        (server) =>
+          new Promise<void>((resolve, reject) => {
+            server.close((error) => (error ? reject(error) : resolve()));
+          }),
+      ),
+    );
+  }
 });

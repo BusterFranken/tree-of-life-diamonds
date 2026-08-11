@@ -79,6 +79,14 @@ export async function discoverRoutes({
       const response = await fetchImpl(sitemapUrl, {
         headers: { "user-agent": "TreeOfLifeAuthorizedMirror/1.0" },
       });
+      const finalUrl = validateDiscoveryResponseUrl({
+        response,
+        requestedUrl: sitemapUrl,
+        source,
+        diagnostics,
+        type: "sitemap",
+      });
+      if (!finalUrl) return;
       if (!response.ok) {
         diagnostics.push({
           severity: "warning",
@@ -161,13 +169,22 @@ async function crawlSameOriginLinks({
     visited.add(route);
 
     let response;
+    const requestedUrl = new URL(route, source);
     try {
-      response = await fetchImpl(new URL(route, source), {
+      response = await fetchImpl(requestedUrl, {
         headers: { "user-agent": "TreeOfLifeAuthorizedMirror/1.0" },
       });
     } catch {
       continue;
     }
+    const finalUrl = validateDiscoveryResponseUrl({
+      response,
+      requestedUrl: requestedUrl.href,
+      source,
+      diagnostics,
+      type: "route",
+    });
+    if (!finalUrl) continue;
     if (!response.ok) continue;
     const contentType = response.headers.get("content-type") ?? "";
     if (!contentType.toLowerCase().includes("text/html")) continue;
@@ -211,6 +228,38 @@ async function crawlSameOriginLinks({
     }
   }
   return fetchedHtmlRoutes;
+}
+
+function validateDiscoveryResponseUrl({
+  response,
+  requestedUrl,
+  source,
+  diagnostics,
+  type,
+}) {
+  let finalUrl;
+  try {
+    finalUrl = new URL(response.url || requestedUrl);
+  } catch (error) {
+    diagnostics.push({
+      severity: "error",
+      url: requestedUrl,
+      message: `Invalid final URL for ${type} discovery: ${error instanceof Error ? error.message : String(error)}`,
+    });
+    return null;
+  }
+
+  if (finalUrl.origin !== source.origin) {
+    diagnostics.push({
+      severity: "error",
+      url: requestedUrl,
+      finalUrl: finalUrl.href,
+      message: `External redirect blocked for ${type} discovery: ${finalUrl.href}`,
+    });
+    return null;
+  }
+
+  return finalUrl;
 }
 
 function hasNonHtmlExtension(pathname) {
