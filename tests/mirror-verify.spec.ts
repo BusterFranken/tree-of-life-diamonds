@@ -1,4 +1,5 @@
 import { expect, test, type Browser } from "@playwright/test";
+import { spawn } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -7,6 +8,15 @@ import { pathToFileURL } from "node:url";
 interface ExternalDependency {
   type: string;
   url: string;
+}
+
+interface ManifestFailure {
+  type: string;
+  route?: string;
+  url: string;
+  parent: string;
+  message: string;
+  offset: number;
 }
 
 interface VerificationFixture {
@@ -45,6 +55,13 @@ interface VerificationReport {
     unsupportedLocalRuntimeRequests: number;
     unreportedThirdPartyRequests: number;
   };
+  runtimeBoundary: {
+    status: "complete" | "incomplete";
+    count: number;
+    unresolvedRuntimeRequests: Array<
+      Omit<ManifestFailure, "route"> & { route: string | null }
+    >;
+  };
   routes: VerificationRoute[];
 }
 
@@ -62,9 +79,13 @@ const fixtures: string[] = [];
 let verifyMirror: VerifyMirror;
 
 async function createFixture({
+  complete = true,
+  failures = [],
   html,
   externalDependencies = [],
 }: {
+  complete?: boolean;
+  failures?: ManifestFailure[];
   html: string;
   externalDependencies?: ExternalDependency[];
 }): Promise<VerificationFixture> {
@@ -86,7 +107,7 @@ async function createFixture({
       {
         version: 1,
         source: "https://mirror-source.example/",
-        complete: true,
+        complete,
         routes: [
           {
             route: "/",
@@ -95,13 +116,54 @@ async function createFixture({
             externalDependencies,
           },
         ],
-        failures: [],
+        failures,
       },
       null,
       2,
     )}\n`,
   );
   return { directory, manifestPath, outputPath, root, screenshotDir };
+}
+
+async function runFixtureCli(fixture: VerificationFixture): Promise<{
+  exitCode: number | null;
+  stderr: string;
+  stdout: string;
+}> {
+  const child = spawn(
+    process.execPath,
+    [
+      path.resolve("scripts/mirror/verify.mjs"),
+      "--manifest",
+      fixture.manifestPath,
+      "--root",
+      fixture.root,
+      "--output",
+      fixture.outputPath,
+      "--screenshots",
+      fixture.screenshotDir,
+      "--quiet-period",
+      "100",
+      "--request-timeout",
+      "1000",
+    ],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  let stdout = "";
+  let stderr = "";
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  child.stdout.on("data", (chunk: string) => {
+    stdout += chunk;
+  });
+  child.stderr.on("data", (chunk: string) => {
+    stderr += chunk;
+  });
+  const exitCode = await new Promise<number | null>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", resolve);
+  });
+  return { exitCode, stderr, stdout };
 }
 
 async function runFixture(browser: Browser, fixture: VerificationFixture) {
@@ -284,4 +346,62 @@ test("matches an HTTPS manifest declaration to protocol-relative markup loaded o
       declared: true,
     }),
   ]);
+});
+
+test("reports an incomplete manifest as a structured runtime boundary and exits nonzero", async () => {
+  const runtimeFailures: ManifestFailure[] = [
+    {
+      type: "javascript",
+      route: "/",
+      url: "https://cdn.prod.website-files.com/site/runtime.js",
+      parent: "https://cdn.prod.website-files.com/site/runtime.js",
+      message: "Unresolved request sink at offset 17",
+      offset: 17,
+    },
+    {
+      type: "javascript",
+      url: "https://cdn.prod.website-files.com/site/runtime.js",
+      parent: "https://cdn.prod.website-files.com/site/runtime.js",
+      message: "Unresolved request sink at offset 29",
+      offset: 29,
+    },
+  ];
+  const fixture = await createFixture({
+    complete: false,
+    failures: runtimeFailures,
+    html: "<!doctype html><html><body>Incomplete fixture</body></html>",
+  });
+
+  const cli = await runFixtureCli(fixture);
+  const report = JSON.parse(
+    await readFile(fixture.outputPath, "utf8"),
+  ) as VerificationReport;
+
+  expect(cli.exitCode).toBe(1);
+  expect(cli.stdout).toContain(
+    "Manifest incomplete: 2 unresolved runtime request(s).",
+  );
+  expect(report.ok).toBe(false);
+  expect(report.runtimeBoundary).toEqual({
+    status: "incomplete",
+    count: 2,
+    unresolvedRuntimeRequests: [
+      {
+        route: "/",
+        type: "javascript",
+        url: "https://cdn.prod.website-files.com/site/runtime.js",
+        parent: "https://cdn.prod.website-files.com/site/runtime.js",
+        message: "Unresolved request sink at offset 17",
+        offset: 17,
+      },
+      {
+        route: null,
+        type: "javascript",
+        url: "https://cdn.prod.website-files.com/site/runtime.js",
+        parent: "https://cdn.prod.website-files.com/site/runtime.js",
+        message: "Unresolved request sink at offset 29",
+        offset: 29,
+      },
+    ],
+  });
 });

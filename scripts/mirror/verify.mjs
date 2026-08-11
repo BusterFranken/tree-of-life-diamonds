@@ -525,12 +525,20 @@ export async function verifyMirror({
       summary.firstPartyLeaks === 0 &&
       summary.unreportedThirdPartyRequests === 0 &&
       summary.routeErrors === 0;
+    const unresolvedRuntimeRequests = (manifest.failures ?? []).map(
+      (failure) => ({ route: failure.route ?? null, ...failure }),
+    );
     const report = {
       version: 1,
       generatedAt: new Date().toISOString(),
       ok,
       source: manifest.source,
       manifestComplete: manifest.complete === true,
+      runtimeBoundary: {
+        status: manifest.complete === true ? "complete" : "incomplete",
+        count: unresolvedRuntimeRequests.length,
+        unresolvedRuntimeRequests,
+      },
       localOrigin,
       capture: {
         context: CONTEXT_OPTIONS,
@@ -609,6 +617,11 @@ async function runCli() {
       `${summary.badLocalRequests} bad local request(s), and ` +
       `${summary.unreportedThirdPartyRequests} unreported third-party request(s).`,
   );
+  if (!report.manifestComplete) {
+    console.log(
+      `Manifest incomplete: ${report.runtimeBoundary.count} unresolved runtime request(s).`,
+    );
+  }
   if (!report.ok) process.exitCode = 1;
 }
 
