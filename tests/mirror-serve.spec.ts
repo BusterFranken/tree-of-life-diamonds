@@ -1,5 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page, type Response } from "@playwright/test";
 import { request as makeRequest, type Server } from "node:http";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -7,14 +8,94 @@ import { pathToFileURL } from "node:url";
 type CreateMirrorServer = (options?: { root?: string }) => Promise<Server>;
 
 const mirrorRoot = path.resolve("mirror/site");
-const firstPartyWebflowHosts = new Set([
-  "tree-of-life-diamonds-5b313b7b0a66bcc8a.webflow.io",
+const mirrorManifest = JSON.parse(
+  readFileSync(path.resolve("mirror/manifest.json"), "utf8"),
+) as { source: string };
+const explicitFirstPartyWebflowHosts = new Set([
+  new URL(mirrorManifest.source).hostname,
+  "assets.website-files.com",
   "cdn.prod.website-files.com",
   "d3e54v103j8qbb.cloudfront.net",
+  "global-uploads.webflow.com",
+  "uploads-ssl.webflow.com",
 ]);
 
 let mirrorServer: Server;
 let mirrorOrigin: string;
+
+function isFirstPartyWebflowRequest(requestUrl: string): boolean {
+  const hostname = new URL(requestUrl).hostname;
+  return (
+    explicitFirstPartyWebflowHosts.has(hostname) ||
+    hostname === "website-files.com" ||
+    hostname.endsWith(".website-files.com")
+  );
+}
+
+async function waitForRequestQuiescence(
+  page: Page,
+  requestedUrls: string[],
+): Promise<void> {
+  const quietPeriodMs = 750;
+  const timeoutMs = 3_000;
+  const startedAt = Date.now();
+  let lastRequestAt = startedAt;
+  let requestCount = requestedUrls.length;
+
+  while (Date.now() - startedAt < timeoutMs) {
+    await page.waitForTimeout(50);
+    if (requestedUrls.length !== requestCount) {
+      requestCount = requestedUrls.length;
+      lastRequestAt = Date.now();
+    }
+    if (Date.now() - lastRequestAt >= quietPeriodMs) {
+      return;
+    }
+  }
+
+  throw new Error(
+    `Mirror request audit did not settle within ${timeoutMs}ms (${requestCount} requests observed)`,
+  );
+}
+
+async function auditPageRequests(
+  page: Page,
+  target: string,
+): Promise<{
+  response: Response | null;
+  requestedUrls: string[];
+  firstPartyRequests: string[];
+  thirdPartyRequests: string[];
+}> {
+  const requestedUrls: string[] = [];
+  page.on("request", (request) => requestedUrls.push(request.url()));
+  await page.route("**/*", async (route) => {
+    const requestUrl = new URL(route.request().url());
+    if (requestUrl.origin === mirrorOrigin) {
+      await route.continue();
+      return;
+    }
+    await route.abort();
+  });
+
+  const response = await page.goto(target, { waitUntil: "load" });
+  await waitForRequestQuiescence(page, requestedUrls);
+  const firstPartyRequests = requestedUrls.filter(isFirstPartyWebflowRequest);
+  const thirdPartyRequests = requestedUrls.filter((url) => {
+    const requestUrl = new URL(url);
+    return (
+      requestUrl.origin !== mirrorOrigin &&
+      !isFirstPartyWebflowRequest(requestUrl.href)
+    );
+  });
+
+  return {
+    response,
+    requestedUrls,
+    firstPartyRequests,
+    thirdPartyRequests,
+  };
+}
 
 async function listen(server: Server): Promise<string> {
   await new Promise<void>((resolve, reject) => {
@@ -156,28 +237,59 @@ for (const traversalPath of [
   });
 }
 
-test("keeps query and fragment navigation local without requesting a first-party Webflow host", async ({
+test("keeps query and fragment navigation local without requesting first-party Webflow hosts", async ({
   page,
 }) => {
-  const requestedUrls: string[] = [];
-  page.on("request", (request) => requestedUrls.push(request.url()));
-  await page.route("**/*", async (route) => {
-    const requestUrl = new URL(route.request().url());
-    if (requestUrl.origin === mirrorOrigin) {
-      await route.continue();
-      return;
-    }
-    await route.abort();
-  });
-
   const target = `${mirrorOrigin}/4cs?campaign=mirror#cut`;
-  const response = await page.goto(target, { waitUntil: "domcontentloaded" });
+  const audit = await auditPageRequests(page, target);
 
-  expect(response?.status()).toBe(200);
+  expect(audit.response?.status()).toBe(200);
   expect(page.url()).toBe(target);
+  expect(audit.firstPartyRequests).toEqual([]);
+});
+
+test("classifies every authorized Webflow host while leaving a true third-party iframe external", () => {
   expect(
-    requestedUrls.filter((url) =>
-      firstPartyWebflowHosts.has(new URL(url).hostname),
-    ),
-  ).toEqual([]);
+    [
+      mirrorManifest.source,
+      "https://cdn.prod.website-files.com/asset.css",
+      "https://d3e54v103j8qbb.cloudfront.net/asset.svg",
+      "https://global-uploads.webflow.com/asset.png",
+      "https://uploads-ssl.webflow.com/asset.jpg",
+      "https://assets-global.website-files.com/asset.js",
+      "https://players.brightcove.net/1799386198001/default_default/index.html",
+      "https://assets-global.website-files.com.example.test/asset.js",
+    ].map(isFirstPartyWebflowRequest),
+  ).toEqual([true, true, true, true, true, true, false, false]);
+});
+
+test("captures a delayed first-party request and reports a true third-party iframe separately", async ({
+  page,
+}) => {
+  const delayedFirstPartyUrl =
+    "https://assets-global.website-files.com/delayed-audit.svg";
+  const thirdPartyIframeUrl =
+    "https://players.brightcove.net/1799386198001/default_default/index.html?videoId=audit";
+  await page.addInitScript(
+    ({ firstPartyUrl, iframeUrl }) => {
+      if (window.top !== window) {
+        return;
+      }
+      window.setTimeout(() => {
+        void window.fetch(firstPartyUrl).catch(() => undefined);
+        const iframe = document.createElement("iframe");
+        iframe.src = iframeUrl;
+        document.documentElement.append(iframe);
+      }, 500);
+    },
+    {
+      firstPartyUrl: delayedFirstPartyUrl,
+      iframeUrl: thirdPartyIframeUrl,
+    },
+  );
+
+  const audit = await auditPageRequests(page, `${mirrorOrigin}/about`);
+
+  expect(audit.firstPartyRequests).toContain(delayedFirstPartyUrl);
+  expect(audit.thirdPartyRequests).toContain(thirdPartyIframeUrl);
 });
