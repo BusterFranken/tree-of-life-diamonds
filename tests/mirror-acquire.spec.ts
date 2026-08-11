@@ -6,6 +6,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+const BADGE_ICON_URL =
+  "https://d3e54v103j8qbb.cloudfront.net/img/webflow-badge-icon-d2.89e12c322e.svg";
+const BADGE_TEXT_URL =
+  "https://d3e54v103j8qbb.cloudfront.net/img/webflow-badge-text-d2.c82cec3b78.svg";
+const PROTOCOL_RELATIVE_PLACEHOLDER_URL =
+  "//d3e54v103j8qbb.cloudfront.net/img/image-placeholder.svg";
+
 type MirrorManifest = {
   complete: boolean;
   failures: Array<{ type: string; url: string; message: string }>;
@@ -15,7 +22,7 @@ type MirrorManifest = {
   routes: Array<{
     route: string;
     html: string;
-    assets: Array<{ url: string; localPath: string }>;
+    assets: Array<{ url: string; localPath: string; dependencies?: string[] }>;
     externalDependencies: Array<{ type: string; url: string }>;
   }>;
 };
@@ -24,6 +31,7 @@ type AcquireMirror = (options: {
   sourceUrl: string;
   routes?: string[];
   outputRoot: string;
+  fetchImpl?: typeof fetch;
 }) => Promise<MirrorManifest>;
 
 type RouteDiscovery = {
@@ -166,7 +174,14 @@ test.beforeAll(async () => {
       },
       "/assets/webflow.js": {
         contentType: "application/javascript",
-        body: "window.fixtureWebflow = true;",
+        body: `window.fixtureWebflow = {
+          badgeIcon: "${BADGE_ICON_URL}",
+          badgeText: '${BADGE_TEXT_URL}',
+          placeholder: "${PROTOCOL_RELATIVE_PLACEHOLDER_URL}",
+          external: "https://example.com/runtime.svg"
+        };
+        // ${BADGE_ICON_URL} is documentation, not a JavaScript URL literal.
+        `,
       },
       "/assets/hero.jpg": { contentType: "image/jpeg", body: "hero-image" },
       "/assets/hero-small.jpg": {
@@ -230,10 +245,24 @@ test.beforeAll(async () => {
     discoverRoutes: DiscoverRoutes;
   };
   discoverRoutes = routeDiscovery.discoverRoutes;
+  const fixtureFetch: typeof fetch = async (input, init) => {
+    const inputUrl =
+      input instanceof URL
+        ? input
+        : new URL(typeof input === "string" ? input : input.url);
+    if (inputUrl.hostname === "d3e54v103j8qbb.cloudfront.net") {
+      return new Response(`<svg data-fixture="${inputUrl.pathname}"></svg>`, {
+        status: 200,
+        headers: { "content-type": "image/svg+xml" },
+      });
+    }
+    return fetch(input, init);
+  };
   manifest = await acquireMirror({
     sourceUrl: fixtureOrigin,
     routes: ["/", "/second"],
     outputRoot,
+    fetchImpl: fixtureFetch,
   });
 });
 
@@ -284,6 +313,53 @@ test("discovers and rewrites first-party dependencies referenced by CSS", async 
   expect(route.assets).toEqual(
     expect.arrayContaining([
       expect.objectContaining({ url: `${fixtureOrigin}/assets/base.css` }),
+    ]),
+  );
+});
+
+test("localizes recognized first-party URL literals in downloaded JavaScript", async () => {
+  const route = manifest.routes[0];
+  const runtime = route.assets.find((asset) =>
+    asset.url.endsWith("/assets/webflow.js"),
+  );
+  expect(runtime).toBeTruthy();
+
+  const javascript = await readFile(
+    path.join(outputRoot, "site", runtime!.localPath),
+    "utf8",
+  );
+  const localizedUrls = [
+    javascript.match(/badgeIcon: "(\/[^"]+)"/)?.[1],
+    javascript.match(/badgeText: '(\/[^']+)'/)?.[1],
+    javascript.match(/placeholder: "(\/[^"]+)"/)?.[1],
+  ];
+  expect(localizedUrls).toEqual([
+    expect.stringMatching(/^\/assets\/[a-f0-9]{64}\.svg$/),
+    expect.stringMatching(/^\/assets\/[a-f0-9]{64}\.svg$/),
+    expect.stringMatching(/^\/assets\/[a-f0-9]{64}\.svg$/),
+  ]);
+  for (const localizedUrl of localizedUrls) {
+    expect(
+      new URL(localizedUrl!, "http://mirror.test/product/deep/").pathname,
+    ).toMatch(/^\/assets\/[a-f0-9]{64}\.svg$/);
+  }
+  expect(javascript).toContain('external: "https://example.com/runtime.svg"');
+  expect(javascript).toContain(
+    `// ${BADGE_ICON_URL} is documentation, not a JavaScript URL literal.`,
+  );
+
+  expect(runtime!.dependencies).toEqual([
+    BADGE_ICON_URL,
+    BADGE_TEXT_URL,
+    `http:${PROTOCOL_RELATIVE_PLACEHOLDER_URL}`,
+  ]);
+  expect(route.assets).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ url: BADGE_ICON_URL }),
+      expect.objectContaining({ url: BADGE_TEXT_URL }),
+      expect.objectContaining({
+        url: `http:${PROTOCOL_RELATIVE_PLACEHOLDER_URL}`,
+      }),
     ]),
   );
 });

@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import {
   DEFAULT_SOURCE_URL,
   discoverRoutes,
@@ -123,42 +124,61 @@ export async function acquireMirror({
         record.url,
         (async () => {
           let output = record.bytes;
+          const localizeDependency = async (dependencyUrl) => {
+            if (nextAncestry.has(withoutHash(dependencyUrl).href)) {
+              throw new Error(
+                `Circular asset dependency from ${record.url} to ${withoutHash(dependencyUrl).href}`,
+              );
+            }
+            const dependency = await localizeAsset(dependencyUrl, nextAncestry);
+            if (!record.dependencies.includes(dependency.url)) {
+              record.dependencies.push(dependency.url);
+            }
+            return dependency;
+          };
+          const dependencyHandlers = {
+            isFirstParty,
+            localize: async (dependencyUrl) => {
+              const dependency = await localizeDependency(dependencyUrl);
+              return `./${path.posix.basename(dependency.localPath)}${dependencyUrl.hash}`;
+            },
+            reportFailure: (_type, dependencyUrl, error) => {
+              failures.push({
+                type: "asset",
+                url: withoutHash(dependencyUrl).href,
+                parent: record.url,
+                message: error instanceof Error ? error.message : String(error),
+              });
+            },
+            reportExternal: (type, externalUrl) => {
+              addExternalDependency(
+                record.externalDependencies,
+                type,
+                externalUrl,
+              );
+            },
+          };
           if (isCss(record)) {
             const css = record.bytes.toString("utf8");
-            const rewritten = await rewriteCss(css, new URL(record.finalUrl), {
-              isFirstParty,
-              localize: async (dependencyUrl) => {
-                if (nextAncestry.has(withoutHash(dependencyUrl).href)) {
-                  throw new Error(
-                    `Circular CSS dependency from ${record.url} to ${withoutHash(dependencyUrl).href}`,
-                  );
-                }
-                const dependency = await localizeAsset(
-                  dependencyUrl,
-                  nextAncestry,
-                );
-                if (!record.dependencies.includes(dependency.url)) {
-                  record.dependencies.push(dependency.url);
-                }
-                return `./${path.posix.basename(dependency.localPath)}${dependencyUrl.hash}`;
+            const rewritten = await rewriteCss(
+              css,
+              new URL(record.finalUrl),
+              dependencyHandlers,
+            );
+            output = Buffer.from(rewritten);
+          } else if (isJavaScript(record)) {
+            const javascript = record.bytes.toString("utf8");
+            const rewritten = await rewriteJavaScript(
+              javascript,
+              new URL(record.finalUrl),
+              {
+                ...dependencyHandlers,
+                localize: async (dependencyUrl) => {
+                  const dependency = await localizeDependency(dependencyUrl);
+                  return `/${dependency.localPath}${dependencyUrl.hash}`;
+                },
               },
-              reportFailure: (_type, dependencyUrl, error) => {
-                failures.push({
-                  type: "asset",
-                  url: withoutHash(dependencyUrl).href,
-                  parent: record.url,
-                  message:
-                    error instanceof Error ? error.message : String(error),
-                });
-              },
-              reportExternal: (type, externalUrl) => {
-                addExternalDependency(
-                  record.externalDependencies,
-                  type,
-                  externalUrl,
-                );
-              },
-            });
+            );
             output = Buffer.from(rewritten);
           }
 
@@ -463,6 +483,84 @@ async function rewriteCss(css, stylesheetUrl, handlers) {
   );
 }
 
+async function rewriteJavaScript(javascript, scriptUrl, handlers) {
+  const sourceFile = ts.createSourceFile(
+    scriptUrl.pathname,
+    javascript,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.JS,
+  );
+  if (sourceFile.parseDiagnostics.length > 0) {
+    const diagnostic = sourceFile.parseDiagnostics[0];
+    throw new Error(
+      `Could not safely parse JavaScript asset ${scriptUrl.href}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, " ")}`,
+    );
+  }
+
+  const literals = [];
+  function visit(node) {
+    if (ts.isStringLiteral(node)) {
+      const start = node.getStart(sourceFile);
+      const quote = javascript[start];
+      if (
+        (quote === '"' || quote === "'") &&
+        /^(?:https?:)?\/\//i.test(node.text)
+      ) {
+        literals.push({ start, end: node.getEnd(), quote, value: node.text });
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(sourceFile);
+
+  const replacements = [];
+  for (const literal of literals) {
+    let resolved;
+    try {
+      resolved = new URL(literal.value, scriptUrl);
+    } catch {
+      continue;
+    }
+    if (
+      !/^https?:$/.test(resolved.protocol) ||
+      !handlers.isFirstParty(resolved)
+    ) {
+      continue;
+    }
+
+    try {
+      const localized = await handlers.localize(resolved);
+      replacements.push({
+        start: literal.start,
+        end: literal.end,
+        value: `${literal.quote}${escapeJavaScriptString(localized, literal.quote)}${literal.quote}`,
+      });
+    } catch (error) {
+      handlers.reportFailure?.("javascript:url", resolved, error);
+    }
+  }
+
+  let cursor = 0;
+  const chunks = [];
+  for (const replacement of replacements) {
+    chunks.push(javascript.slice(cursor, replacement.start), replacement.value);
+    cursor = replacement.end;
+  }
+  chunks.push(javascript.slice(cursor));
+  return chunks.join("");
+}
+
+function escapeJavaScriptString(value, quote) {
+  return value
+    .replace(/\\/g, "\\\\")
+    .replace(/\r/g, "\\r")
+    .replace(/\n/g, "\\n")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029")
+    .replace(quote === '"' ? /"/g : /'/g, `\\${quote}`);
+}
+
 async function rewriteSrcset(value, contextUrl, type, handlers) {
   const candidates = value.split(",");
   const rewritten = [];
@@ -553,6 +651,15 @@ function isCss(record) {
   );
 }
 
+function isJavaScript(record) {
+  const contentType = record.contentType.toLowerCase();
+  return (
+    contentType.startsWith("application/javascript") ||
+    contentType.startsWith("text/javascript") ||
+    record.localPath.endsWith(".js")
+  );
+}
+
 function extensionFor(url, contentType) {
   const mime = contentType.split(";", 1)[0].trim().toLowerCase();
   if (CONTENT_TYPE_EXTENSIONS.has(mime))
@@ -623,7 +730,7 @@ async function expandAssetGraph(initialUrls, assetFetches) {
 }
 
 function publicAssetRecord(record) {
-  return {
+  const publicRecord = {
     url: record.url,
     localPath: record.localPath,
     contentType: record.contentType,
@@ -631,6 +738,10 @@ function publicAssetRecord(record) {
     sha256: record.sha256,
     bytes: record.bytesWritten ?? record.bytes.byteLength,
   };
+  if (record.dependencies.length > 0) {
+    publicRecord.dependencies = [...record.dependencies];
+  }
+  return publicRecord;
 }
 
 function parseArguments(argv) {
