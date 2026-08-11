@@ -54,14 +54,14 @@ export async function acquireMirror({
   const assetFetches = new Map();
   const assetProcessing = new Map();
 
-  if (clean) await rm(siteRoot, { recursive: true, force: true });
-  await mkdir(assetsRoot, { recursive: true });
-
   const discovery = routes
     ? { routes: routes.map(normalizeRoute), diagnostics: [], sitemaps: [] }
     : await discoverRoutes({ sourceUrl: source.href, fetchImpl });
   const requestedRoutes = [...new Set(discovery.routes.map(normalizeRoute))];
   const routeEntries = [];
+
+  if (clean) await rm(siteRoot, { recursive: true, force: true });
+  await mkdir(assetsRoot, { recursive: true });
 
   function isFirstParty(url) {
     const hostname = url.hostname.toLowerCase();
@@ -97,6 +97,7 @@ export async function acquireMirror({
             extension,
             localPath: `assets/${sha256}${extension}`,
             dependencies: [],
+            externalDependencies: [],
           };
         })(),
       );
@@ -142,13 +143,20 @@ export async function acquireMirror({
                     error instanceof Error ? error.message : String(error),
                 });
               },
+              reportExternal: (type, externalUrl) => {
+                addExternalDependency(
+                  record.externalDependencies,
+                  type,
+                  externalUrl,
+                );
+              },
             });
             output = Buffer.from(rewritten);
           }
 
           record.sha256 = createHash("sha256").update(output).digest("hex");
           record.localPath = `assets/${record.sha256}${record.extension}`;
-          await writeFile(path.join(siteRoot, record.localPath), output);
+          await writeFile(resolveSitePath(siteRoot, record.localPath), output);
           record.bytesWritten = output.byteLength;
           return record;
         })(),
@@ -193,15 +201,7 @@ export async function acquireMirror({
         return relativeReference(htmlPath, record.localPath, assetUrl.hash);
       },
       reportExternal: (type, externalUrl) => {
-        const dependency = { type, url: externalUrl.href };
-        if (
-          !externalDependencies.some(
-            (item) =>
-              item.type === dependency.type && item.url === dependency.url,
-          )
-        ) {
-          externalDependencies.push(dependency);
-        }
+        addExternalDependency(externalDependencies, type, externalUrl);
       },
       reportFailure: (type, assetUrl, error) => {
         failures.push({
@@ -214,10 +214,9 @@ export async function acquireMirror({
       },
     });
 
-    await mkdir(path.dirname(path.join(siteRoot, htmlPath)), {
-      recursive: true,
-    });
-    await writeFile(path.join(siteRoot, htmlPath), rewrittenHtml);
+    const htmlTarget = resolveSitePath(siteRoot, htmlPath);
+    await mkdir(path.dirname(htmlTarget), { recursive: true });
+    await writeFile(htmlTarget, rewrittenHtml);
 
     const routeAssetUrls = await expandAssetGraph(
       directAssetUrls,
@@ -228,6 +227,13 @@ export async function acquireMirror({
       try {
         const record = await assetFetches.get(assetUrl);
         assets.push(publicAssetRecord(record));
+        for (const dependency of record.externalDependencies) {
+          addExternalDependency(
+            externalDependencies,
+            dependency.type,
+            new URL(dependency.url),
+          );
+        }
       } catch {
         // The associated diagnostic already records failed first-party assets.
       }
@@ -285,7 +291,8 @@ async function rewriteHtml(html, pageUrl, handlers) {
       pageUrl,
       handlers,
     );
-    if (match[1].toLowerCase() === "style") {
+    const rawTextElement = match[1].toLowerCase();
+    if (rawTextElement === "style") {
       const closingTagStart = bodyAndClosingTag
         .toLowerCase()
         .lastIndexOf("</style");
@@ -294,6 +301,20 @@ async function rewriteHtml(html, pageUrl, handlers) {
       chunks.push(
         rewrittenOpeningTag,
         await rewriteCss(styleBody, pageUrl, handlers),
+        closingTag,
+      );
+    } else if (
+      rawTextElement === "script" &&
+      /\stype\s*=\s*["']text\/x-wf-template["']/i.test(openingTag)
+    ) {
+      const closingTagStart = bodyAndClosingTag
+        .toLowerCase()
+        .lastIndexOf("</script");
+      const templateBody = bodyAndClosingTag.slice(0, closingTagStart);
+      const closingTag = bodyAndClosingTag.slice(closingTagStart);
+      chunks.push(
+        rewrittenOpeningTag,
+        await rewriteEncodedWebflowTemplate(templateBody, pageUrl, handlers),
         closingTag,
       );
     } else {
@@ -306,39 +327,75 @@ async function rewriteHtml(html, pageUrl, handlers) {
 }
 
 async function rewriteMarkupTags(html, pageUrl, handlers) {
-  return replaceAsync(
+  const rewrittenResources = await replaceAsync(
     html,
     /<(?:link|script|img|source|video|audio|iframe)\b[^>]*>/gi,
     async (tag) => {
       const tagName = tag.match(/^<\s*([\w-]+)/)?.[1]?.toLowerCase() ?? "asset";
+      if (tagName === "link" && isConnectionHint(tag)) {
+        const href = tag.match(/\shref\s*=\s*["']([^"']+)["']/i)?.[1];
+        if (!href) return tag;
+        try {
+          const resolved = new URL(href, pageUrl);
+          return handlers.isFirstParty(resolved) ? "" : tag;
+        } catch {
+          return tag;
+        }
+      }
       if (tagName === "link" && !isResourceLink(tag)) return tag;
 
       return replaceAsync(
         tag,
-        /(\s)(href|src|srcset|poster)\s*=\s*(["'])([\s\S]*?)\3/gi,
+        /(\s)(href|imagesrcset|data-srcset|srcset|data-src|src|data-poster|poster)\s*=\s*(["'])([\s\S]*?)\3/gi,
         async (attribute, whitespace, name, quote, value) => {
           const lowerName = name.toLowerCase();
           if (!isAttributeForTag(tagName, lowerName)) return attribute;
 
-          const rewritten =
-            lowerName === "srcset"
-              ? await rewriteSrcset(
-                  value,
-                  pageUrl,
-                  `${tagName}:${lowerName}`,
-                  handlers,
-                )
-              : await rewriteReference(
-                  value,
-                  pageUrl,
-                  `${tagName}:${lowerName}`,
-                  handlers,
-                );
+          const rewritten = lowerName.endsWith("srcset")
+            ? await rewriteSrcset(
+                value,
+                pageUrl,
+                `${tagName}:${lowerName}`,
+                handlers,
+              )
+            : await rewriteReference(
+                value,
+                pageUrl,
+                `${tagName}:${lowerName}`,
+                handlers,
+              );
           return `${whitespace}${name}=${quote}${rewritten}${quote}`;
         },
       );
     },
   );
+
+  return replaceAsync(rewrittenResources, /<[a-z][^>]*>/gi, async (tag) =>
+    replaceAsync(
+      tag,
+      /(\sstyle\s*=\s*)(["'])([\s\S]*?)\2/gi,
+      async (attribute, prefix, quote, css) =>
+        `${prefix}${quote}${await rewriteCss(css, pageUrl, handlers)}${quote}`,
+    ),
+  );
+}
+
+async function rewriteEncodedWebflowTemplate(body, pageUrl, handlers) {
+  const leadingWhitespace = body.match(/^\s*/)?.[0] ?? "";
+  const trailingWhitespace = body.match(/\s*$/)?.[0] ?? "";
+  const encoded = body.slice(
+    leadingWhitespace.length,
+    body.length - trailingWhitespace.length,
+  );
+  if (!/%(?:3c|3e|22|27)/i.test(encoded)) return body;
+
+  try {
+    const decoded = decodeURIComponent(encoded);
+    const rewritten = await rewriteHtml(decoded, pageUrl, handlers);
+    return `${leadingWhitespace}${encodeURIComponent(rewritten)}${trailingWhitespace}`;
+  } catch {
+    return body;
+  }
 }
 
 async function rewriteCss(css, stylesheetUrl, handlers) {
@@ -438,13 +495,18 @@ function isResourceLink(tag) {
   );
 }
 
+function isConnectionHint(tag) {
+  const rel = tag.match(/\srel\s*=\s*["']([^"']+)["']/i)?.[1] ?? "";
+  return /(?:^|\s)(?:preconnect|dns-prefetch)(?:\s|$)/i.test(rel);
+}
+
 function isAttributeForTag(tagName, attribute) {
   const attributes = {
-    link: ["href"],
+    link: ["href", "imagesrcset"],
     script: ["src"],
-    img: ["src", "srcset"],
-    source: ["src", "srcset"],
-    video: ["src", "poster"],
+    img: ["src", "data-src", "srcset", "data-srcset"],
+    source: ["src", "data-src", "srcset", "data-srcset"],
+    video: ["src", "data-src", "poster", "data-poster"],
     audio: ["src"],
     iframe: ["src"],
   };
@@ -485,6 +547,31 @@ function htmlPathForRoute(route) {
 function relativeReference(htmlPath, localPath, hash = "") {
   const relative = path.posix.relative(path.posix.dirname(htmlPath), localPath);
   return `${relative || path.posix.basename(localPath)}${hash}`;
+}
+
+function resolveSitePath(siteRoot, relativePath) {
+  const root = path.resolve(siteRoot);
+  const target = path.resolve(root, relativePath);
+  const relative = path.relative(root, target);
+  if (
+    relative === "" ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
+    throw new Error(`Unsafe mirror output path: ${relativePath}`);
+  }
+  return target;
+}
+
+function addExternalDependency(target, type, url) {
+  const dependency = { type, url: url.href };
+  if (
+    !target.some(
+      (item) => item.type === dependency.type && item.url === dependency.url,
+    )
+  ) {
+    target.push(dependency);
+  }
 }
 
 async function expandAssetGraph(initialUrls, assetFetches) {

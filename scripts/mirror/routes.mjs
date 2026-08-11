@@ -21,10 +21,44 @@ const CORE_ROUTES = [
 export { CORE_ROUTES, DEFAULT_SOURCE_URL };
 
 export function normalizeRoute(value) {
-  const pathname = value.startsWith("http") ? new URL(value).pathname : value;
+  if (typeof value !== "string" || value.length === 0) {
+    throw new Error("Unsafe route: expected a non-empty string");
+  }
+  const pathname = /^[a-z][a-z\d+.-]*:\/\//i.test(value)
+    ? new URL(value).pathname
+    : value.split(/[?#]/, 1)[0];
+  assertSafeRoutePath(pathname);
   const withLeadingSlash = pathname.startsWith("/") ? pathname : `/${pathname}`;
   const normalized = withLeadingSlash.replace(/\/+/g, "/");
   return normalized === "/" ? normalized : normalized.replace(/\/$/, "");
+}
+
+function assertSafeRoutePath(pathname) {
+  if (pathname.includes("\\") || pathname.includes("\0")) {
+    throw new Error(`Unsafe route path: ${pathname}`);
+  }
+
+  for (const segment of pathname.split("/")) {
+    let decoded = segment;
+    try {
+      for (let pass = 0; pass < 4; pass += 1) {
+        const next = decodeURIComponent(decoded);
+        if (next === decoded) break;
+        decoded = next;
+      }
+    } catch {
+      throw new Error(`Unsafe route path: ${pathname}`);
+    }
+    if (
+      decoded === "." ||
+      decoded === ".." ||
+      decoded.includes("/") ||
+      decoded.includes("\\") ||
+      decoded.includes("\0")
+    ) {
+      throw new Error(`Unsafe route path: ${pathname}`);
+    }
+  }
 }
 
 export async function discoverRoutes({

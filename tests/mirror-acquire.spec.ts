@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { access, mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -17,10 +17,17 @@ type MirrorManifest = {
   }>;
 };
 
+type AcquireMirror = (options: {
+  sourceUrl: string;
+  routes: string[];
+  outputRoot: string;
+}) => Promise<MirrorManifest>;
+
 let fixtureServer: Server;
 let fixtureOrigin: string;
 let outputRoot: string;
 let manifest: MirrorManifest;
+let acquireMirror: AcquireMirror;
 
 test.beforeAll(async () => {
   fixtureServer = createServer((request, response) => {
@@ -28,20 +35,40 @@ test.beforeAll(async () => {
       .pathname;
 
     if (pathname === "/") {
+      const encodedTemplate = encodeURIComponent(
+        `<img src="${fixtureOrigin}/assets/template.jpg" srcset="${fixtureOrigin}/assets/template-small.jpg 500w, ${fixtureOrigin}/assets/template.jpg 1000w">`,
+      );
       response.setHeader("content-type", "text/html; charset=utf-8");
       response.end(`<!doctype html>
         <html>
           <head>
+            <link rel="preconnect" href="https://cdn.prod.website-files.com">
             <link rel="stylesheet" href="/assets/site.css">
+            <link rel="preload" as="image" href="/assets/hero.jpg" imagesrcset="/assets/hero-small.jpg 500w, /assets/hero.jpg 1000w">
             <script src="/assets/webflow.js"></script>
             <script>const template = '<img src="\${imgSrc}">';</script>
+            <script type="text/x-wf-template">${encodedTemplate}</script>
           </head>
-          <body>
+          <body style="background-image: url('/assets/inline.png'), url('https://external.example/inline.png')">
             <img src="/assets/hero.jpg" alt="Hero">
             <iframe src="https://player.vimeo.com/video/12345"></iframe>
             <a href="/linked">Linked route</a>
           </body>
         </html>`);
+      return;
+    }
+
+    if (pathname === "/second") {
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.end(
+        '<!doctype html><link rel="stylesheet" href="/assets/site.css"><main>Second route</main>',
+      );
+      return;
+    }
+
+    if (pathname === "/escape") {
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.end("<!doctype html><p>Traversal target</p>");
       return;
     }
 
@@ -58,7 +85,8 @@ test.beforeAll(async () => {
         contentType: "text/css; charset=utf-8",
         body: `@import "/assets/base.css";
           @font-face { font-family: "Fixture"; src: url("/assets/fixture.woff2") format("woff2"); }
-          .hero { background-image: url('/assets/background%20(1).png'); }`,
+          .hero { background-image: url('/assets/background%20(1).png'); }
+          .external { background-image: url("https://external.example/shared.png"); }`,
       },
       "/assets/base.css": {
         contentType: "text/css; charset=utf-8",
@@ -69,6 +97,22 @@ test.beforeAll(async () => {
         body: "window.fixtureWebflow = true;",
       },
       "/assets/hero.jpg": { contentType: "image/jpeg", body: "hero-image" },
+      "/assets/hero-small.jpg": {
+        contentType: "image/jpeg",
+        body: "small-hero-image",
+      },
+      "/assets/inline.png": {
+        contentType: "image/png",
+        body: "inline-background",
+      },
+      "/assets/template.jpg": {
+        contentType: "image/jpeg",
+        body: "template-image",
+      },
+      "/assets/template-small.jpg": {
+        contentType: "image/jpeg",
+        body: "small-template-image",
+      },
       "/assets/background%20(1).png": {
         contentType: "image/png",
         body: "background-image",
@@ -104,15 +148,12 @@ test.beforeAll(async () => {
     path.resolve("scripts/mirror/acquire.mjs"),
   ).href;
   const acquisition = (await import(moduleUrl)) as {
-    acquireMirror: (options: {
-      sourceUrl: string;
-      routes: string[];
-      outputRoot: string;
-    }) => Promise<MirrorManifest>;
+    acquireMirror: AcquireMirror;
   };
-  manifest = await acquisition.acquireMirror({
+  acquireMirror = acquisition.acquireMirror;
+  manifest = await acquireMirror({
     sourceUrl: fixtureOrigin,
-    routes: ["/"],
+    routes: ["/", "/second"],
     outputRoot,
   });
 });
@@ -225,5 +266,97 @@ test("discovers same-origin routes from links when the source sitemap is unavail
   ]);
   expect(discovery.diagnostics).not.toEqual(
     expect.arrayContaining([expect.objectContaining({ severity: "error" })]),
+  );
+});
+
+test("removes first-party Webflow preconnect hints from captured HTML", async () => {
+  const html = await readFile(path.join(outputRoot, "site/index.html"), "utf8");
+
+  expect(html).not.toContain("https://cdn.prod.website-files.com");
+  expect(html).not.toMatch(/<link[^>]+rel="preconnect"[^>]*>/);
+});
+
+test("rewrites encoded src and srcset references in Webflow template scripts", async () => {
+  const html = await readFile(path.join(outputRoot, "site/index.html"), "utf8");
+  const encodedTemplate = html.match(
+    /<script type="text\/x-wf-template">([\s\S]*?)<\/script>/,
+  )?.[1];
+  expect(encodedTemplate).toBeTruthy();
+
+  const template = decodeURIComponent(encodedTemplate!);
+  expect(template).toMatch(/src="assets\/[a-f0-9]{64}\.jpg"/);
+  expect(template).toMatch(
+    /srcset="assets\/[a-f0-9]{64}\.jpg 500w, assets\/[a-f0-9]{64}\.jpg 1000w"/,
+  );
+  expect(template).not.toContain(fixtureOrigin);
+  expect(manifest.routes[0].assets).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ url: `${fixtureOrigin}/assets/template.jpg` }),
+      expect.objectContaining({
+        url: `${fixtureOrigin}/assets/template-small.jpg`,
+      }),
+    ]),
+  );
+});
+
+test("rejects traversal routes before any write can escape the site root", async () => {
+  for (const unsafeRoute of ["/../escape", "/%2e%2e/escape"]) {
+    const traversalRoot = await mkdtemp(
+      path.join(tmpdir(), "tree-of-life-mirror-traversal-"),
+    );
+
+    await expect(
+      acquireMirror({
+        sourceUrl: fixtureOrigin,
+        routes: [unsafeRoute],
+        outputRoot: traversalRoot,
+      }),
+    ).rejects.toThrow(/unsafe route/i);
+    await expect(
+      access(path.join(traversalRoot, "escape/index.html")),
+    ).rejects.toThrow();
+  }
+});
+
+test("reports shared CSS external dependencies on every consuming route", () => {
+  for (const routeName of ["/", "/second"]) {
+    const route = manifest.routes.find((entry) => entry.route === routeName);
+    expect(route?.externalDependencies).toContainEqual({
+      type: "css:url",
+      url: "https://external.example/shared.png",
+    });
+  }
+});
+
+test("rewrites first-party inline-style URLs and reports external ones", async () => {
+  const html = await readFile(path.join(outputRoot, "site/index.html"), "utf8");
+  const route = manifest.routes.find((entry) => entry.route === "/");
+
+  expect(html).toMatch(
+    /style="background-image: url\('assets\/[a-f0-9]{64}\.png'\), url\('https:\/\/external\.example\/inline\.png'\)"/,
+  );
+  expect(route?.assets).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ url: `${fixtureOrigin}/assets/inline.png` }),
+    ]),
+  );
+  expect(route?.externalDependencies).toContainEqual({
+    type: "css:url",
+    url: "https://external.example/inline.png",
+  });
+});
+
+test("rewrites responsive imagesrcset candidates on preload links", async () => {
+  const html = await readFile(path.join(outputRoot, "site/index.html"), "utf8");
+
+  expect(html).toMatch(
+    /imagesrcset="assets\/[a-f0-9]{64}\.jpg 500w, assets\/[a-f0-9]{64}\.jpg 1000w"/,
+  );
+  expect(manifest.routes[0].assets).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        url: `${fixtureOrigin}/assets/hero-small.jpg`,
+      }),
+    ]),
   );
 });
