@@ -1,0 +1,287 @@
+import { expect, test, type Browser } from "@playwright/test";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+interface ExternalDependency {
+  type: string;
+  url: string;
+}
+
+interface VerificationFixture {
+  directory: string;
+  manifestPath: string;
+  outputPath: string;
+  root: string;
+  screenshotDir: string;
+}
+
+interface RequestFinding {
+  url: string;
+  kind?: string;
+  declared?: boolean;
+}
+
+interface VerificationRoute {
+  route: string;
+  status: number | null;
+  ok: boolean;
+  requests: RequestFinding[];
+  firstPartyLeaks: RequestFinding[];
+  badLocalRequests: RequestFinding[];
+  unsupportedLocalRuntimeRequests: RequestFinding[];
+  thirdPartyRequests: RequestFinding[];
+  screenshot: { path: string; sha256: string; bytes: number };
+}
+
+interface VerificationReport {
+  ok: boolean;
+  summary: {
+    routesExpected: number;
+    routesVerified: number;
+    badRouteResponses: number;
+    firstPartyLeaks: number;
+    unsupportedLocalRuntimeRequests: number;
+    unreportedThirdPartyRequests: number;
+  };
+  routes: VerificationRoute[];
+}
+
+type VerifyMirror = (options: {
+  browser: Browser;
+  manifestPath: string;
+  outputPath: string;
+  root: string;
+  screenshotDir: string;
+  quietPeriodMs: number;
+  requestTimeoutMs: number;
+}) => Promise<VerificationReport>;
+
+const fixtures: string[] = [];
+let verifyMirror: VerifyMirror;
+
+async function createFixture({
+  html,
+  externalDependencies = [],
+}: {
+  html: string;
+  externalDependencies?: ExternalDependency[];
+}): Promise<VerificationFixture> {
+  const directory = await mkdtemp(path.join(tmpdir(), "mirror-verify-"));
+  fixtures.push(directory);
+  const root = path.join(directory, "site");
+  const manifestPath = path.join(directory, "manifest.json");
+  const outputPath = path.join(directory, "verification.json");
+  const screenshotDir = path.join(directory, "screenshots");
+  await mkdir(path.join(root, "assets"), { recursive: true });
+  await writeFile(path.join(root, "index.html"), html);
+  await writeFile(
+    path.join(root, "assets", "local.css"),
+    "html { background: rgb(250, 250, 250); }\n",
+  );
+  await writeFile(
+    manifestPath,
+    `${JSON.stringify(
+      {
+        version: 1,
+        source: "https://mirror-source.example/",
+        complete: true,
+        routes: [
+          {
+            route: "/",
+            html: "index.html",
+            assets: [],
+            externalDependencies,
+          },
+        ],
+        failures: [],
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  return { directory, manifestPath, outputPath, root, screenshotDir };
+}
+
+async function runFixture(browser: Browser, fixture: VerificationFixture) {
+  return verifyMirror({
+    browser,
+    manifestPath: fixture.manifestPath,
+    outputPath: fixture.outputPath,
+    root: fixture.root,
+    screenshotDir: fixture.screenshotDir,
+    quietPeriodMs: 100,
+    requestTimeoutMs: 1_000,
+  });
+}
+
+test.afterAll(async () => {
+  await Promise.all(
+    fixtures.map((directory) =>
+      rm(directory, { recursive: true, force: true }),
+    ),
+  );
+});
+
+test.beforeAll(async () => {
+  const moduleUrl = pathToFileURL(
+    path.resolve("scripts/mirror/verify.mjs"),
+  ).href;
+  const verifierModule = (await import(moduleUrl)) as {
+    verifyMirror: VerifyMirror;
+  };
+  verifyMirror = verifierModule.verifyMirror;
+});
+
+test("verifies a manifest route and records its local requests and screenshot", async ({
+  browser,
+}) => {
+  const fixture = await createFixture({
+    html: `<!doctype html>
+      <html><head><link rel="stylesheet" href="/assets/local.css"></head>
+      <body><h1>Local mirror</h1></body></html>`,
+  });
+
+  const report = await runFixture(browser, fixture);
+  const persisted = JSON.parse(await readFile(fixture.outputPath, "utf8"));
+  const route = report.routes[0];
+  const screenshotPath = path.resolve(
+    path.dirname(fixture.outputPath),
+    route.screenshot.path,
+  );
+
+  expect(report.ok).toBe(true);
+  expect(report.summary).toMatchObject({
+    routesExpected: 1,
+    routesVerified: 1,
+    badRouteResponses: 0,
+    firstPartyLeaks: 0,
+    unreportedThirdPartyRequests: 0,
+  });
+  expect(route).toMatchObject({ route: "/", status: 200, ok: true });
+  expect(
+    route.requests.map((request) => new URL(request.url).pathname),
+  ).toEqual(expect.arrayContaining(["/", "/assets/local.css"]));
+  expect(route.screenshot).toMatchObject({
+    sha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+    bytes: expect.any(Number),
+  });
+  expect((await readFile(screenshotPath)).byteLength).toBeGreaterThan(0);
+  expect(persisted).toEqual(report);
+});
+
+test("fails when a page requests the configured first-party source host", async ({
+  browser,
+}) => {
+  const leakedUrl = "https://mirror-source.example/leaked-image.png";
+  const fixture = await createFixture({
+    html: `<!doctype html><html><body><img src="${leakedUrl}"></body></html>`,
+  });
+
+  const report = await runFixture(browser, fixture);
+
+  expect(report.ok).toBe(false);
+  expect(report.summary.firstPartyLeaks).toBe(1);
+  expect(report.routes[0].firstPartyLeaks).toEqual([
+    expect.objectContaining({ url: leakedUrl }),
+  ]);
+  expect(report.routes[0].thirdPartyRequests).toEqual([]);
+});
+
+test("requires an observed third-party iframe request to be declared and reported", async ({
+  browser,
+}) => {
+  const iframeUrl = "https://embed.example.test/video?id=fixture";
+  const undeclared = await createFixture({
+    html: `<!doctype html><html><body><iframe src="${iframeUrl}"></iframe></body></html>`,
+  });
+
+  const failedReport = await runFixture(browser, undeclared);
+
+  expect(failedReport.ok).toBe(false);
+  expect(failedReport.summary.unreportedThirdPartyRequests).toBe(1);
+  expect(failedReport.routes[0].thirdPartyRequests).toEqual([
+    expect.objectContaining({
+      url: iframeUrl,
+      kind: "external-iframe",
+      declared: false,
+    }),
+  ]);
+
+  const declared = await createFixture({
+    html: `<!doctype html><html><body><iframe src="${iframeUrl}"></iframe></body></html>`,
+    externalDependencies: [{ type: "iframe", url: iframeUrl }],
+  });
+  const passingReport = await runFixture(browser, declared);
+
+  expect(passingReport.ok).toBe(true);
+  expect(passingReport.summary.unreportedThirdPartyRequests).toBe(0);
+  expect(passingReport.routes[0].thirdPartyRequests).toEqual([
+    expect.objectContaining({
+      url: iframeUrl,
+      kind: "external-iframe",
+      declared: true,
+    }),
+  ]);
+});
+
+test("records the passive Webflow CSRF bootstrap without treating it as a route or asset failure", async ({
+  browser,
+}) => {
+  const fixture = await createFixture({
+    html: `<!doctype html><html><body><script>
+      window.fetch("/.wf_graphql/csrf", { method: "POST" }).catch(() => undefined);
+    </script></body></html>`,
+  });
+
+  const report = await runFixture(browser, fixture);
+
+  expect(report.ok).toBe(true);
+  expect(report.summary.unsupportedLocalRuntimeRequests).toBe(1);
+  expect(report.routes[0].unsupportedLocalRuntimeRequests).toEqual([
+    expect.objectContaining({
+      url: expect.stringMatching(/\/\.wf_graphql\/csrf$/),
+      status: 405,
+    }),
+  ]);
+
+  const otherPost = await createFixture({
+    html: `<!doctype html><html><body><script>
+      window.fetch("/another-endpoint", { method: "POST" }).catch(() => undefined);
+    </script></body></html>`,
+  });
+  const otherReport = await runFixture(browser, otherPost);
+
+  expect(otherReport.ok).toBe(false);
+  expect(otherReport.routes[0].unsupportedLocalRuntimeRequests).toEqual([]);
+  expect(otherReport.routes[0].badLocalRequests).toEqual([
+    expect.objectContaining({
+      url: expect.stringMatching(/\/another-endpoint$/),
+      status: 405,
+    }),
+  ]);
+});
+
+test("matches an HTTPS manifest declaration to protocol-relative markup loaded over local HTTP", async ({
+  browser,
+}) => {
+  const dependencyUrl =
+    "https://cdn.example.test/protocol-relative-fixture.css";
+  const fixture = await createFixture({
+    html: `<!doctype html><html><head>
+      <link rel="stylesheet" href="//cdn.example.test/protocol-relative-fixture.css">
+    </head><body></body></html>`,
+    externalDependencies: [{ type: "link:href", url: dependencyUrl }],
+  });
+
+  const report = await runFixture(browser, fixture);
+
+  expect(report.ok).toBe(true);
+  expect(report.routes[0].thirdPartyRequests).toEqual([
+    expect.objectContaining({
+      url: "http://cdn.example.test/protocol-relative-fixture.css",
+      declared: true,
+    }),
+  ]);
+});

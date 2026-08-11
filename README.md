@@ -29,6 +29,7 @@ npm start
 - `npm run test:e2e` — Playwright route, responsive, interaction, commerce, and form tests
 - `npm run mirror:acquire` — capture the authorized published Webflow routes and first-party assets into `mirror/`
 - `npm run mirror:serve` — serve the captured Webflow mirror at `http://127.0.0.1:4173`
+- `npm run mirror:verify` — audit every captured route in Chromium and write `mirror/verification.json`
 - `npm run audit:source` — re-capture the authorized public source audit
 - `npm run audit:interactions` — run the 72-profile source/local scroll matrix plus menu, drawer, hover, focus, gallery, accordion, filter, cart, and form probes
 - `npm run audit:home-geometry` — compare computed element, text-range, image, and section geometry on the source/local home page at all three target widths
@@ -54,6 +55,21 @@ runtime or a source-site fallback. Captured routes such as `/4cs` and
 browser fragments retain that route. Override the loopback host, port, or mirror root
 with `--host`, `--port`, and `--root` (or `MIRROR_HOST`, `MIRROR_PORT`, and
 `MIRROR_ROOT`). Missing and traversal paths return 404 and are never proxied.
+
+Run `npm run mirror:verify` after acquisition to start an isolated local mirror server
+and load every manifest route in a pinned 1440×1000 Chromium context. The verifier
+passively observes requests, aborts rather than follows external traffic, and never
+submits forms or commerce actions. It exits nonzero for a bad route or local asset,
+any request to the source or a Webflow-owned host, or a third-party request not declared
+for that route in `mirror/manifest.json`. Actual third-party requests—including
+deliberately external iframes—remain separate from first-party leaks in the committed
+`mirror/verification.json`. The passive Webflow commerce bootstrap request to
+`POST /.wf_graphql/csrf` is recorded as an unsupported local runtime endpoint, not as
+a route or static-asset failure; every other unsupported local request still fails the
+audit. Full-page PNGs are regenerated beneath the ignored
+`.firecrawl/mirror-verification/screenshots/` directory; the report records each path,
+SHA-256 digest, byte length, and dimensions. Use `--origin` to audit an already-running
+mirror, or `--manifest`, `--root`, `--output`, and `--screenshots` for a fixture mirror.
 
 The visual harness defaults to the authorized Webflow source and `http://127.0.0.1:3000` locally; override either with `SOURCE_URL` or `LOCAL_URL`. Every capture pins device scale factor 1, light color scheme, `en-US`, UTC, reduced motion, disabled animations, font readiness, and CSS-scale screenshots. Generated run artifacts live below `comparison-artifacts/visual/runs/`, while the browser-readable latest report is `comparison-artifacts/visual/latest/index.html`. A source interaction control that cannot be exposed is recorded as an explicit skipped case with its reason; it is never silently omitted.
 
