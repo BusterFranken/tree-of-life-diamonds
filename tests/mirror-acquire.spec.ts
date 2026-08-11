@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { access, mkdtemp, readFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -21,6 +21,29 @@ const CANONICAL_MEDIA_URL =
 const PROTOCOL_RELATIVE_RUNTIME_URL =
   "//cdn.jsdelivr.net/npm/runtime-media@1/player.js";
 const TEMPLATE_RUNTIME_URL = "https://media.example.test/template-player.html";
+const INLINE_FIRST_PARTY_URL =
+  "https://cdn.prod.website-files.com/site/dynamic-inline.jpg";
+const TEMPLATE_FIRST_PARTY_URL =
+  "https://cdn.prod.website-files.com/site/static-template.jpg";
+const DOCUMENT_RELATIVE_PATHS = [
+  "./assets/document-relative.jpg",
+  "assets/bare-relative.jpg",
+  "../shared/data.json",
+];
+const NON_REQUEST_FIRST_PARTY_URL =
+  "https://cdn.prod.website-files.com/site/docs-only.jpg";
+const STRIPE_DOCS_URL =
+  "https://stripe.com/docs/currencies#minimum-and-maximum-charge-amounts";
+const ERROR_HELP_URL = "https://errors.example.test/network";
+const SCOPED_MEDIA_URLS = [
+  "https://scoped-one.example.test/player.html",
+  "https://scoped-two.example.test/player.html",
+];
+const FALSE_SINK_URLS = [
+  "https://docs.example.test/manual",
+  "https://logs.example.test/message",
+  "https://config.example.test/value",
+];
 
 type MirrorManifest = {
   complete: boolean;
@@ -94,7 +117,7 @@ test.beforeAll(async () => {
 
     if (pathname === "/") {
       const encodedTemplate = encodeURIComponent(
-        `<img src="${fixtureOrigin}/assets/template.jpg" srcset="${fixtureOrigin}/assets/template-small.jpg 500w, ${fixtureOrigin}/assets/template.jpg 1000w"><script>window.templatePlayer = "${TEMPLATE_RUNTIME_URL}";</script>`,
+        `<img src="${fixtureOrigin}/assets/template.jpg" srcset="${fixtureOrigin}/assets/template-small.jpg 500w, ${fixtureOrigin}/assets/template.jpg 1000w"><script>fetch(\`${TEMPLATE_RUNTIME_URL}\`);</script>`,
       );
       response.setHeader("content-type", "text/html; charset=utf-8");
       response.end(`<!doctype html>
@@ -105,7 +128,28 @@ test.beforeAll(async () => {
             <link rel="preload" as="image" href="/assets/hero.jpg" imagesrcset="/assets/hero-small.jpg 500w, /assets/hero.jpg 1000w">
             <script src="/assets/webflow.js"></script>
             <script>const template = '<img src="\${imgSrc}">';</script>
-            <script>window.productMedia = { iframe: "${DYNAMIC_IFRAME_URL}", runtime: "${PROTOCOL_RELATIVE_RUNTIME_URL}" };</script>
+            <script>
+              const iframeUrl = "${DYNAMIC_IFRAME_URL}";
+              document.createElement("iframe").src = iframeUrl;
+              fetch("${PROTOCOL_RELATIVE_RUNTIME_URL}");
+              fetch("${INLINE_FIRST_PARTY_URL}");
+              fetch(\`${TEMPLATE_FIRST_PARTY_URL}\`);
+              fetch(\`/assets/template-relative.jpg\`);
+              fetch(\`${DOCUMENT_RELATIVE_PATHS[0]}\`);
+              fetch(\`${DOCUMENT_RELATIVE_PATHS[1]}\`);
+              fetch(\`${DOCUMENT_RELATIVE_PATHS[2]}\`);
+              const firstPartyDocs = "${NON_REQUEST_FIRST_PARTY_URL}";
+              console.log(firstPartyDocs);
+              const stripeDocs = "${STRIPE_DOCS_URL}";
+              document.createElement("a").href = stripeDocs;
+              const errorUrl = "${ERROR_HELP_URL}";
+              const errorText = errorUrl;
+              { const mediaUrl = "${SCOPED_MEDIA_URLS[0]}"; document.createElement("iframe").src = mediaUrl; }
+              { const mediaUrl = "${SCOPED_MEDIA_URLS[1]}"; document.createElement("iframe").src = mediaUrl; }
+              config.src = "${FALSE_SINK_URLS[0]}";
+              logger.fetch("${FALSE_SINK_URLS[1]}");
+              client.open("GET", "${FALSE_SINK_URLS[2]}");
+            </script>
             <script type="text/x-wf-template">${encodedTemplate}</script>
           </head>
           <body style="background-image: url('/assets/inline.png'), url('https://external.example/inline.png')">
@@ -156,6 +200,22 @@ test.beforeAll(async () => {
       return;
     }
 
+    if (pathname === "/dynamic-template") {
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.end(
+        '<!doctype html><script>const assetName = "hero"; fetch(`/assets/${assetName}.jpg`);</script>',
+      );
+      return;
+    }
+
+    if (pathname === "/malformed-script") {
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.end(
+        '<!doctype html><script>fetch("https://media.example.test/broken.jpg";</script>',
+      );
+      return;
+    }
+
     if (pathname === "/linked") {
       response.setHeader("content-type", "text/html; charset=utf-8");
       response.end(
@@ -185,12 +245,16 @@ test.beforeAll(async () => {
       },
       "/assets/webflow.js": {
         contentType: "application/javascript",
-        body: `window.fixtureWebflow = {
-          badgeIcon: "${BADGE_ICON_URL}",
-          badgeText: '${BADGE_TEXT_URL}',
-          placeholder: "${PROTOCOL_RELATIVE_PLACEHOLDER_URL}",
-          external: "https://example.com/runtime.svg"
-        };
+        body: `const badgeIcon = document.createElement("img");
+        badgeIcon.src = "${BADGE_ICON_URL}";
+        const badgeText = document.createElement("img");
+        badgeText.setAttribute("src", '${BADGE_TEXT_URL}');
+        const placeholder = "${PROTOCOL_RELATIVE_PLACEHOLDER_URL}";
+        document.createElement("img").src = placeholder;
+        fetch("https://media.example.test/downloaded-runtime.mp4");
+        const external = "https://example.com/runtime.svg";
+        const stripeDocs = "${STRIPE_DOCS_URL}";
+        document.createElement("a").href = stripeDocs;
         // ${BADGE_ICON_URL} is documentation, not a JavaScript URL literal.
         `,
       },
@@ -210,6 +274,22 @@ test.beforeAll(async () => {
       "/assets/template-small.jpg": {
         contentType: "image/jpeg",
         body: "small-template-image",
+      },
+      "/assets/template-relative.jpg": {
+        contentType: "image/jpeg",
+        body: "relative-template-image",
+      },
+      "/assets/document-relative.jpg": {
+        contentType: "image/jpeg",
+        body: "document-relative-image",
+      },
+      "/assets/bare-relative.jpg": {
+        contentType: "image/jpeg",
+        body: "bare-relative-image",
+      },
+      "/shared/data.json": {
+        contentType: "application/json",
+        body: '{"shared":true}',
       },
       "/assets/background%20(1).png": {
         contentType: "image/png",
@@ -267,6 +347,12 @@ test.beforeAll(async () => {
         headers: { "content-type": "image/svg+xml" },
       });
     }
+    if (inputUrl.hostname === "cdn.prod.website-files.com") {
+      return new Response(`first-party-fixture:${inputUrl.pathname}`, {
+        status: 200,
+        headers: { "content-type": "image/jpeg" },
+      });
+    }
     if (
       [
         "saigcapp.blob.core.windows.net",
@@ -274,6 +360,12 @@ test.beforeAll(async () => {
         "cdn.jsdelivr.net",
         "media.example.test",
         "example.com",
+        "errors.example.test",
+        "scoped-one.example.test",
+        "scoped-two.example.test",
+        "docs.example.test",
+        "logs.example.test",
+        "config.example.test",
       ].includes(inputUrl.hostname)
     ) {
       throw new Error(`Third-party dependency was fetched: ${inputUrl.href}`);
@@ -351,9 +443,9 @@ test("localizes recognized first-party URL literals in downloaded JavaScript", a
     "utf8",
   );
   const localizedUrls = [
-    javascript.match(/badgeIcon: "(\/[^"]+)"/)?.[1],
-    javascript.match(/badgeText: '(\/[^']+)'/)?.[1],
-    javascript.match(/placeholder: "(\/[^"]+)"/)?.[1],
+    javascript.match(/badgeIcon\.src = "(\/[^"]+)"/)?.[1],
+    javascript.match(/setAttribute\("src", '(\/[^']+)'\)/)?.[1],
+    javascript.match(/const placeholder = "(\/[^"]+)"/)?.[1],
   ];
   expect(localizedUrls).toEqual([
     expect.stringMatching(/^\/assets\/[a-f0-9]{64}\.svg$/),
@@ -365,7 +457,9 @@ test("localizes recognized first-party URL literals in downloaded JavaScript", a
       new URL(localizedUrl!, "http://mirror.test/product/deep/").pathname,
     ).toMatch(/^\/assets\/[a-f0-9]{64}\.svg$/);
   }
-  expect(javascript).toContain('external: "https://example.com/runtime.svg"');
+  expect(javascript).toContain(
+    'const external = "https://example.com/runtime.svg"',
+  );
   expect(javascript).toContain(
     `// ${BADGE_ICON_URL} is documentation, not a JavaScript URL literal.`,
   );
@@ -433,19 +527,151 @@ test("reports browser-equivalent dynamic external dependencies per route", async
         url: `http:${PROTOCOL_RELATIVE_RUNTIME_URL}`,
       },
       { type: "javascript:url", url: TEMPLATE_RUNTIME_URL },
-      { type: "javascript:url", url: "https://example.com/runtime.svg" },
+      {
+        type: "javascript:url",
+        url: "https://media.example.test/downloaded-runtime.mp4",
+      },
       { type: "source:src", url: CANONICAL_MEDIA_URL },
     ]),
   );
 
   const html = await readFile(path.join(outputRoot, "site/index.html"), "utf8");
-  expect(html).toContain(`runtime: "http:${PROTOCOL_RELATIVE_RUNTIME_URL}"`);
+  expect(html).toContain(`fetch("http:${PROTOCOL_RELATIVE_RUNTIME_URL}")`);
   const encodedTemplate = html.match(
     /<script type="text\/x-wf-template">([\s\S]*?)<\/script>/,
   )?.[1];
   expect(decodeURIComponent(encodedTemplate!)).toContain(TEMPLATE_RUNTIME_URL);
   expect(manifest.complete).toBe(true);
   expect(manifest.failures).toEqual([]);
+});
+
+test("localizes first-party request sinks in executable inline JavaScript", async () => {
+  const route = manifest.routes.find((entry) => entry.route === "/");
+  const html = await readFile(path.join(outputRoot, "site/index.html"), "utf8");
+
+  expect(html).not.toContain(INLINE_FIRST_PARTY_URL);
+  expect(html).not.toContain(TEMPLATE_FIRST_PARTY_URL);
+  for (const relativePath of DOCUMENT_RELATIVE_PATHS) {
+    expect(html).not.toContain(relativePath);
+  }
+  expect(html).toMatch(/fetch\("assets\/[a-f0-9]{64}\.jpg"\)/);
+  expect(html).toMatch(/fetch\(`assets\/[a-f0-9]{64}\.jpg`\)/);
+  expect(html).toMatch(/fetch\(`assets\/[a-f0-9]{64}\.jpg`\)/);
+  expect(route?.assets).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ url: INLINE_FIRST_PARTY_URL }),
+      expect.objectContaining({ url: TEMPLATE_FIRST_PARTY_URL }),
+      expect.objectContaining({
+        url: `${fixtureOrigin}/assets/template-relative.jpg`,
+      }),
+      expect.objectContaining({
+        url: `${fixtureOrigin}/assets/document-relative.jpg`,
+      }),
+      expect.objectContaining({
+        url: `${fixtureOrigin}/assets/bare-relative.jpg`,
+      }),
+      expect.objectContaining({ url: `${fixtureOrigin}/shared/data.json` }),
+    ]),
+  );
+});
+
+test("does not localize first-party literals outside request sinks", async () => {
+  const route = manifest.routes.find((entry) => entry.route === "/");
+  const html = await readFile(path.join(outputRoot, "site/index.html"), "utf8");
+
+  expect(html).toContain(NON_REQUEST_FIRST_PARTY_URL);
+  expect(route?.assets).not.toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ url: NON_REQUEST_FIRST_PARTY_URL }),
+    ]),
+  );
+});
+
+test("resolves identically named URL bindings in separate lexical scopes", () => {
+  const route = manifest.routes.find((entry) => entry.route === "/");
+  for (const url of SCOPED_MEDIA_URLS) {
+    expect(route?.externalDependencies).toContainEqual({
+      type: "javascript:url",
+      url,
+    });
+  }
+});
+
+test("does not treat custom APIs with request-like names as browser sinks", () => {
+  const route = manifest.routes.find((entry) => entry.route === "/");
+  for (const url of FALSE_SINK_URLS) {
+    expect(route?.externalDependencies).not.toContainEqual(
+      expect.objectContaining({ url }),
+    );
+  }
+});
+
+test("reports only URL values that flow to runtime request sinks", () => {
+  const route = manifest.routes.find((entry) => entry.route === "/");
+  expect(route?.externalDependencies).not.toContainEqual(
+    expect.objectContaining({ url: STRIPE_DOCS_URL }),
+  );
+  expect(route?.externalDependencies).not.toContainEqual(
+    expect.objectContaining({ url: "https://example.com/runtime.svg" }),
+  );
+  expect(route?.externalDependencies).not.toContainEqual(
+    expect.objectContaining({ url: ERROR_HELP_URL }),
+  );
+});
+
+test("marks interpolated URL templates at request sinks incomplete", async () => {
+  const dynamicRoot = await mkdtemp(
+    path.join(tmpdir(), "tree-of-life-mirror-dynamic-template-"),
+  );
+  const dynamicManifest = await acquireMirror({
+    sourceUrl: fixtureOrigin,
+    routes: ["/dynamic-template"],
+    outputRoot: dynamicRoot,
+  });
+  expect(dynamicManifest.complete).toBe(false);
+  expect(dynamicManifest.failures).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: "javascript",
+        message: expect.stringMatching(/dynamic.*template/i),
+      }),
+    ]),
+  );
+});
+
+test("replaces a stale complete manifest after malformed executable JavaScript", async () => {
+  const malformedRoot = await mkdtemp(
+    path.join(tmpdir(), "tree-of-life-mirror-malformed-script-"),
+  );
+  await writeFile(
+    path.join(malformedRoot, "manifest.json"),
+    JSON.stringify({ complete: true, stale: true }),
+  );
+  await mkdir(path.join(malformedRoot, "site"), { recursive: true });
+  const staleHtml = path.join(malformedRoot, "site/stale.html");
+  await writeFile(staleHtml, "stale");
+
+  const malformedManifest = await acquireMirror({
+    sourceUrl: fixtureOrigin,
+    routes: ["/malformed-script"],
+    outputRoot: malformedRoot,
+  });
+  const writtenManifest = JSON.parse(
+    await readFile(path.join(malformedRoot, "manifest.json"), "utf8"),
+  ) as MirrorManifest & { stale?: boolean };
+
+  expect(malformedManifest.complete).toBe(false);
+  expect(malformedManifest.failures).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: "javascript",
+        message: expect.stringMatching(/parse JavaScript/i),
+      }),
+    ]),
+  );
+  expect(writtenManifest.complete).toBe(false);
+  expect(writtenManifest.stale).toBeUndefined();
+  await expect(access(staleHtml)).rejects.toThrow();
 });
 
 test("discovers same-origin routes from links when the source sitemap is unavailable", async () => {
@@ -479,8 +705,10 @@ test("discovers same-origin routes from links when the source sitemap is unavail
 test("removes first-party Webflow preconnect hints from captured HTML", async () => {
   const html = await readFile(path.join(outputRoot, "site/index.html"), "utf8");
 
-  expect(html).not.toContain("https://cdn.prod.website-files.com");
   expect(html).not.toMatch(/<link[^>]+rel="preconnect"[^>]*>/);
+  expect(html).not.toMatch(
+    /<link[^>]+href="https:\/\/cdn\.prod\.website-files\.com"[^>]*>/,
+  );
 });
 
 test("rewrites encoded src and srcset references in Webflow template scripts", async () => {

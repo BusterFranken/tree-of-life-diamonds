@@ -51,6 +51,7 @@ export async function acquireMirror({
   const source = new URL(sourceUrl);
   const siteRoot = path.join(outputRoot, "site");
   const assetsRoot = path.join(siteRoot, "assets");
+  const manifestPath = path.join(outputRoot, "manifest.json");
   const failures = [];
   const assetFetches = new Map();
   const assetProcessing = new Map();
@@ -61,7 +62,12 @@ export async function acquireMirror({
   const requestedRoutes = [...new Set(discovery.routes.map(normalizeRoute))];
   const routeEntries = [];
 
-  if (clean) await rm(siteRoot, { recursive: true, force: true });
+  if (clean) {
+    await Promise.all([
+      rm(siteRoot, { recursive: true, force: true }),
+      rm(manifestPath, { force: true }),
+    ]);
+  }
   await mkdir(assetsRoot, { recursive: true });
 
   function isFirstParty(url) {
@@ -157,6 +163,14 @@ export async function acquireMirror({
                 externalUrl,
               );
             },
+            reportJavaScriptFailure: (error) => {
+              failures.push({
+                type: "javascript",
+                url: record.url,
+                parent: record.url,
+                message: error instanceof Error ? error.message : String(error),
+              });
+            },
           };
           if (isCss(record)) {
             const css = record.bytes.toString("utf8");
@@ -226,35 +240,54 @@ export async function acquireMirror({
     const directAssetUrls = [];
     const htmlPath = htmlPathForRoute(route);
     const html = await response.text();
-    const rewrittenHtml = await rewriteHtml(html, pageUrl, {
-      isFirstParty,
-      localize: async (assetUrl) => {
-        const record = await localizeAsset(assetUrl);
-        if (!directAssetUrls.includes(record.url))
-          directAssetUrls.push(record.url);
-        return relativeReference(htmlPath, record.localPath, assetUrl.hash);
-      },
-      reportExternal: (type, externalUrl) => {
-        addExternalDependency(externalDependencies, type, externalUrl);
-      },
-      reportFailure: (type, assetUrl, error) => {
-        failures.push({
-          type: "asset",
-          route,
-          attribute: type,
-          url: withoutHash(assetUrl).href,
-          message: error instanceof Error ? error.message : String(error),
-        });
-      },
-      reportTemplateFailure: (error) => {
-        failures.push({
-          type: "template",
-          route,
-          url: pageUrl.href,
-          message: error instanceof Error ? error.message : String(error),
-        });
-      },
-    });
+    let rewrittenHtml;
+    try {
+      rewrittenHtml = await rewriteHtml(html, pageUrl, {
+        isFirstParty,
+        localize: async (assetUrl) => {
+          const record = await localizeAsset(assetUrl);
+          if (!directAssetUrls.includes(record.url))
+            directAssetUrls.push(record.url);
+          return relativeReference(htmlPath, record.localPath, assetUrl.hash);
+        },
+        reportExternal: (type, externalUrl) => {
+          addExternalDependency(externalDependencies, type, externalUrl);
+        },
+        reportFailure: (type, assetUrl, error) => {
+          failures.push({
+            type: "asset",
+            route,
+            attribute: type,
+            url: withoutHash(assetUrl).href,
+            message: error instanceof Error ? error.message : String(error),
+          });
+        },
+        reportTemplateFailure: (error) => {
+          failures.push({
+            type: "template",
+            route,
+            url: pageUrl.href,
+            message: error instanceof Error ? error.message : String(error),
+          });
+        },
+        reportJavaScriptFailure: (error) => {
+          failures.push({
+            type: "javascript",
+            route,
+            url: pageUrl.href,
+            message: error instanceof Error ? error.message : String(error),
+          });
+        },
+      });
+    } catch (error) {
+      failures.push({
+        type: "javascript",
+        route,
+        url: pageUrl.href,
+        message: error instanceof Error ? error.message : String(error),
+      });
+      continue;
+    }
 
     const htmlTarget = resolveSitePath(siteRoot, htmlPath);
     await mkdir(path.dirname(htmlTarget), { recursive: true });
@@ -306,10 +339,7 @@ export async function acquireMirror({
     failures,
   };
   await mkdir(outputRoot, { recursive: true });
-  await writeFile(
-    path.join(outputRoot, "manifest.json"),
-    `${JSON.stringify(manifest, null, 2)}\n`,
-  );
+  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 
   return manifest;
 }
@@ -373,7 +403,7 @@ async function rewriteHtml(html, pageUrl, handlers) {
       chunks.push(
         rewrittenOpeningTag,
         await rewriteJavaScript(scriptBody, pageUrl, handlers, {
-          localizeFirstParty: false,
+          allowRelativeUrls: true,
         }),
         closingTag,
       );
@@ -505,7 +535,7 @@ async function rewriteJavaScript(
   javascript,
   scriptUrl,
   handlers,
-  { localizeFirstParty = true } = {},
+  { allowRelativeUrls = false } = {},
 ) {
   const sourceFile = ts.createSourceFile(
     scriptUrl.pathname,
@@ -521,24 +551,58 @@ async function rewriteJavaScript(
     );
   }
 
+  const bindings = [];
   const literals = [];
+  const requestExpressions = [];
   function visit(node) {
-    if (ts.isStringLiteral(node)) {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+      addBinding(bindings, node.name.text, node.initializer, node);
+    }
+
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
       const start = node.getStart(sourceFile);
       const quote = javascript[start];
       if (
-        (quote === '"' || quote === "'") &&
-        /^(?:https?:)?\/\//i.test(node.text)
+        (quote === '"' || quote === "'" || quote === "`") &&
+        isJavaScriptUrlLiteral(node.text, allowRelativeUrls)
       ) {
         literals.push({ start, end: node.getEnd(), quote, value: node.text });
       }
     }
+
+    requestExpressions.push(
+      ...requestUrlExpressions(node, bindings, sourceFile),
+    );
     ts.forEachChild(node, visit);
   }
   visit(sourceFile);
 
+  const requestedLiteralStarts = new Set();
+  const dynamicTemplateStarts = new Set();
+  for (const expression of requestExpressions) {
+    const resolved = resolveStaticJavaScriptExpression(
+      expression,
+      bindings,
+      sourceFile,
+      allowRelativeUrls,
+    );
+    if (resolved?.kind === "static") {
+      requestedLiteralStarts.add(resolved.node.getStart(sourceFile));
+    } else if (resolved?.kind === "dynamic") {
+      dynamicTemplateStarts.add(resolved.node.getStart(sourceFile));
+    }
+  }
+  for (const start of dynamicTemplateStarts) {
+    handlers.reportJavaScriptFailure?.(
+      new Error(
+        `Could not safely acquire dynamic URL template at request sink in ${scriptUrl.href} (offset ${start})`,
+      ),
+    );
+  }
+
   const replacements = [];
   for (const literal of literals) {
+    if (!requestedLiteralStarts.has(literal.start)) continue;
     let resolved;
     try {
       resolved = new URL(literal.value, scriptUrl);
@@ -560,7 +624,6 @@ async function rewriteJavaScript(
       }
       continue;
     }
-    if (!localizeFirstParty) continue;
 
     try {
       const localized = await handlers.localize(resolved);
@@ -585,13 +648,325 @@ async function rewriteJavaScript(
 }
 
 function escapeJavaScriptString(value, quote) {
-  return value
+  const escaped = value
     .replace(/\\/g, "\\\\")
     .replace(/\r/g, "\\r")
     .replace(/\n/g, "\\n")
     .replace(/\u2028/g, "\\u2028")
-    .replace(/\u2029/g, "\\u2029")
-    .replace(quote === '"' ? /"/g : /'/g, `\\${quote}`);
+    .replace(/\u2029/g, "\\u2029");
+  if (quote === "`") {
+    return escaped.replace(/`/g, "\\`").replace(/\$\{/g, "\\${");
+  }
+  return escaped.replace(quote === '"' ? /"/g : /'/g, `\\${quote}`);
+}
+
+function addBinding(bindings, name, expression, declaration) {
+  bindings.push({
+    name,
+    expression,
+    declaration,
+    scope: javaScriptScope(declaration),
+  });
+}
+
+function resolveStaticJavaScriptExpression(
+  expression,
+  bindings,
+  sourceFile,
+  allowRelativeUrls,
+  seenIdentifiers = new Set(),
+) {
+  while (
+    ts.isParenthesizedExpression(expression) ||
+    ts.isAsExpression(expression) ||
+    ts.isNonNullExpression(expression)
+  ) {
+    expression = expression.expression;
+  }
+  if (
+    ts.isStringLiteral(expression) ||
+    ts.isNoSubstitutionTemplateLiteral(expression)
+  ) {
+    return isJavaScriptUrlLiteral(expression.text, allowRelativeUrls)
+      ? { kind: "static", node: expression }
+      : undefined;
+  }
+  if (ts.isTemplateExpression(expression)) {
+    return allowRelativeUrls || /^(?:https?:)?\/\//i.test(expression.head.text)
+      ? { kind: "dynamic", node: expression }
+      : undefined;
+  }
+  if (!ts.isIdentifier(expression) || seenIdentifiers.has(expression.text)) {
+    return undefined;
+  }
+  const binding = findJavaScriptBinding(
+    expression.text,
+    expression,
+    bindings,
+    sourceFile,
+  );
+  if (!binding?.expression) return undefined;
+  return resolveStaticJavaScriptExpression(
+    binding.expression,
+    bindings,
+    sourceFile,
+    allowRelativeUrls,
+    new Set(seenIdentifiers).add(expression.text),
+  );
+}
+
+function requestUrlExpressions(node, bindings, sourceFile) {
+  if (
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    isRequestProperty(node.left, bindings, sourceFile)
+  ) {
+    return [node.right];
+  }
+
+  if (ts.isCallExpression(node)) {
+    if (node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      return node.arguments[0] ? [node.arguments[0]] : [];
+    }
+    if (isGlobalFunctionCall(node.expression, "fetch", bindings, sourceFile)) {
+      return node.arguments[0] ? [node.arguments[0]] : [];
+    }
+    if (
+      isGlobalFunctionCall(
+        node.expression,
+        "importScripts",
+        bindings,
+        sourceFile,
+      )
+    ) {
+      return [...node.arguments];
+    }
+    if (isNavigatorMethod(node.expression, "sendBeacon")) {
+      return node.arguments[0] ? [node.arguments[0]] : [];
+    }
+    const calleeName = expressionName(node.expression);
+    if (calleeName === "setAttribute" || calleeName === "attr") {
+      const attribute = staticStringValue(node.arguments[0]);
+      const receiver = memberReceiver(node.expression);
+      const recognizedReceiver =
+        calleeName === "attr" ||
+        isDomReceiver(receiver, bindings, sourceFile, new Set());
+      return recognizedReceiver &&
+        isRequestAttribute(attribute) &&
+        node.arguments[1]
+        ? [node.arguments[1]]
+        : [];
+    }
+    if (calleeName === "open") {
+      const method = staticStringValue(node.arguments[0]);
+      return isXmlHttpRequestReceiver(
+        memberReceiver(node.expression),
+        bindings,
+        sourceFile,
+      ) &&
+        /^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/i.test(method ?? "") &&
+        node.arguments[1]
+        ? [node.arguments[1]]
+        : [];
+    }
+  }
+
+  if (ts.isNewExpression(node)) {
+    const constructorName = expressionName(node.expression);
+    if (
+      ["Worker", "SharedWorker", "WebSocket", "EventSource"].includes(
+        constructorName ?? "",
+      ) &&
+      node.arguments?.[0]
+    ) {
+      return [node.arguments[0]];
+    }
+  }
+
+  return [];
+}
+
+function isRequestProperty(expression, bindings, sourceFile) {
+  if (ts.isPropertyAccessExpression(expression)) {
+    return (
+      isRequestAttribute(expression.name.text) &&
+      isDomReceiver(expression.expression, bindings, sourceFile, new Set())
+    );
+  }
+  if (ts.isElementAccessExpression(expression)) {
+    return (
+      isRequestAttribute(staticStringValue(expression.argumentExpression)) &&
+      isDomReceiver(expression.expression, bindings, sourceFile, new Set())
+    );
+  }
+  return false;
+}
+
+function isRequestAttribute(value) {
+  return ["src", "srcset", "poster", "data"].includes(
+    value?.toLowerCase() ?? "",
+  );
+}
+
+function isJavaScriptUrlLiteral(value, allowRelativeUrls) {
+  return allowRelativeUrls
+    ? value.length > 0
+    : /^(?:https?:)?\/\//i.test(value);
+}
+
+function javaScriptScope(node) {
+  for (let current = node; current; current = current.parent) {
+    if (ts.isBlock(current) || ts.isSourceFile(current)) return current;
+  }
+  return undefined;
+}
+
+function outerJavaScriptScope(scope) {
+  for (let current = scope?.parent; current; current = current.parent) {
+    if (ts.isBlock(current) || ts.isSourceFile(current)) return current;
+  }
+  return undefined;
+}
+
+function findJavaScriptBinding(name, useNode, bindings, sourceFile) {
+  const useStart = useNode.getStart(sourceFile);
+  for (
+    let scope = javaScriptScope(useNode);
+    scope;
+    scope = outerJavaScriptScope(scope)
+  ) {
+    const candidates = bindings
+      .filter(
+        (binding) =>
+          binding.name === name &&
+          binding.scope === scope &&
+          binding.declaration.getStart(sourceFile) < useStart,
+      )
+      .sort(
+        (left, right) =>
+          right.declaration.getStart(sourceFile) -
+          left.declaration.getStart(sourceFile),
+      );
+    if (candidates.length > 0) return candidates[0];
+  }
+  return undefined;
+}
+
+function isGlobalFunctionCall(expression, name, bindings, sourceFile) {
+  if (ts.isIdentifier(expression)) {
+    return (
+      expression.text === name &&
+      !findJavaScriptBinding(name, expression, bindings, sourceFile)
+    );
+  }
+  if (!ts.isPropertyAccessExpression(expression)) return false;
+  return (
+    expression.name.text === name &&
+    ts.isIdentifier(expression.expression) &&
+    ["globalThis", "self", "window"].includes(expression.expression.text)
+  );
+}
+
+function isNavigatorMethod(expression, name) {
+  return (
+    ts.isPropertyAccessExpression(expression) &&
+    expression.name.text === name &&
+    ts.isIdentifier(expression.expression) &&
+    expression.expression.text === "navigator"
+  );
+}
+
+function memberReceiver(expression) {
+  if (
+    ts.isPropertyAccessExpression(expression) ||
+    ts.isElementAccessExpression(expression)
+  ) {
+    return expression.expression;
+  }
+  return undefined;
+}
+
+function isDomReceiver(expression, bindings, sourceFile, seenIdentifiers) {
+  if (!expression) return false;
+  while (
+    ts.isParenthesizedExpression(expression) ||
+    ts.isAsExpression(expression) ||
+    ts.isNonNullExpression(expression)
+  ) {
+    expression = expression.expression;
+  }
+  if (ts.isIdentifier(expression)) {
+    if (seenIdentifiers.has(expression.text)) return false;
+    const binding = findJavaScriptBinding(
+      expression.text,
+      expression,
+      bindings,
+      sourceFile,
+    );
+    return binding?.expression
+      ? isDomReceiver(
+          binding.expression,
+          bindings,
+          sourceFile,
+          new Set(seenIdentifiers).add(expression.text),
+        )
+      : false;
+  }
+  if (ts.isNewExpression(expression)) {
+    return ["Image", "Audio", "HTMLImageElement"].includes(
+      expressionName(expression.expression) ?? "",
+    );
+  }
+  if (!ts.isCallExpression(expression)) return false;
+  if (!ts.isPropertyAccessExpression(expression.expression)) return false;
+  const receiver = expression.expression.expression;
+  const method = expression.expression.name.text;
+  return (
+    ts.isIdentifier(receiver) &&
+    receiver.text === "document" &&
+    [
+      "createElement",
+      "getElementById",
+      "querySelector",
+      "querySelectorAll",
+    ].includes(method)
+  );
+}
+
+function isXmlHttpRequestReceiver(expression, bindings, sourceFile) {
+  if (!expression) return false;
+  if (ts.isNewExpression(expression)) {
+    return expressionName(expression.expression) === "XMLHttpRequest";
+  }
+  if (!ts.isIdentifier(expression)) return false;
+  const binding = findJavaScriptBinding(
+    expression.text,
+    expression,
+    bindings,
+    sourceFile,
+  );
+  return (
+    binding?.expression &&
+    ts.isNewExpression(binding.expression) &&
+    expressionName(binding.expression.expression) === "XMLHttpRequest"
+  );
+}
+
+function expressionName(expression) {
+  if (ts.isIdentifier(expression)) return expression.text;
+  if (ts.isPropertyAccessExpression(expression)) return expression.name.text;
+  if (ts.isElementAccessExpression(expression)) {
+    return staticStringValue(expression.argumentExpression);
+  }
+  return undefined;
+}
+
+function staticStringValue(expression) {
+  return expression &&
+    (ts.isStringLiteral(expression) ||
+      ts.isNoSubstitutionTemplateLiteral(expression))
+    ? expression.text
+    : undefined;
 }
 
 async function rewriteSrcset(value, contextUrl, type, handlers, options = {}) {
