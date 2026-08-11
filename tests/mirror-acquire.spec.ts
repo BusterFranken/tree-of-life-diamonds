@@ -8,7 +8,10 @@ import { pathToFileURL } from "node:url";
 
 type MirrorManifest = {
   complete: boolean;
-  failures: Array<{ url: string }>;
+  failures: Array<{ type: string; url: string; message: string }>;
+  routeDiscovery: {
+    diagnostics: Array<{ severity: string; message: string; locator?: string }>;
+  };
   routes: Array<{
     route: string;
     html: string;
@@ -19,17 +22,44 @@ type MirrorManifest = {
 
 type AcquireMirror = (options: {
   sourceUrl: string;
-  routes: string[];
+  routes?: string[];
   outputRoot: string;
 }) => Promise<MirrorManifest>;
 
 let fixtureServer: Server;
+let externalServer: Server;
 let fixtureOrigin: string;
+let externalOrigin: string;
 let outputRoot: string;
 let manifest: MirrorManifest;
 let acquireMirror: AcquireMirror;
 
 test.beforeAll(async () => {
+  externalServer = createServer((request, response) => {
+    const pathname = new URL(request.url ?? "/", "http://external.test")
+      .pathname;
+    if (pathname === "/redirected-route") {
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.end("<!doctype html><p>External route</p>");
+      return;
+    }
+    if (pathname === "/redirected-asset.jpg") {
+      response.setHeader("content-type", "image/jpeg");
+      response.end("external-image");
+      return;
+    }
+    response.statusCode = 404;
+    response.end("missing");
+  });
+  await new Promise<void>((resolve) => {
+    externalServer.listen(0, "127.0.0.1", resolve);
+  });
+  const externalAddress = externalServer.address();
+  if (!externalAddress || typeof externalAddress === "string") {
+    throw new Error("External fixture server did not expose a TCP port");
+  }
+  externalOrigin = `http://127.0.0.1:${externalAddress.port}`;
+
   fixtureServer = createServer((request, response) => {
     const pathname = new URL(request.url ?? "/", "http://fixture.test")
       .pathname;
@@ -72,11 +102,42 @@ test.beforeAll(async () => {
       return;
     }
 
+    if (pathname === "/redirect-route") {
+      response.statusCode = 302;
+      response.setHeader("location", `${externalOrigin}/redirected-route`);
+      response.end();
+      return;
+    }
+
+    if (pathname === "/asset-redirect-page") {
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.end('<!doctype html><img src="/assets/redirect.jpg">');
+      return;
+    }
+
+    if (pathname === "/malformed-template") {
+      const encodedUrl = encodeURIComponent(
+        `${fixtureOrigin}/assets/template.jpg`,
+      );
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.end(
+        `<!doctype html><script type="text/x-wf-template">%3Cimg%20src%3D%22${encodedUrl}%22%3E%</script>`,
+      );
+      return;
+    }
+
     if (pathname === "/linked") {
       response.setHeader("content-type", "text/html; charset=utf-8");
       response.end(
         '<!doctype html><a href="https://example.com/outside">Outside</a>',
       );
+      return;
+    }
+
+    if (pathname === "/assets/redirect.jpg") {
+      response.statusCode = 302;
+      response.setHeader("location", `${externalOrigin}/redirected-asset.jpg`);
+      response.end();
       return;
     }
 
@@ -159,9 +220,14 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  await new Promise<void>((resolve, reject) => {
-    fixtureServer.close((error) => (error ? reject(error) : resolve()));
-  });
+  await Promise.all(
+    [fixtureServer, externalServer].map(
+      (server) =>
+        new Promise<void>((resolve, reject) => {
+          server.close((error) => (error ? reject(error) : resolve()));
+        }),
+    ),
+  );
 });
 
 test("rewrites first-party stylesheet, script, and image references to content-addressed local files", async () => {
@@ -356,6 +422,132 @@ test("rewrites responsive imagesrcset candidates on preload links", async () => 
     expect.arrayContaining([
       expect.objectContaining({
         url: `${fixtureOrigin}/assets/hero-small.jpg`,
+      }),
+    ]),
+  );
+});
+
+test("marks an HTML route redirect to an external final URL incomplete", async () => {
+  const redirectRoot = await mkdtemp(
+    path.join(tmpdir(), "tree-of-life-mirror-route-redirect-"),
+  );
+  const redirectManifest = await acquireMirror({
+    sourceUrl: fixtureOrigin,
+    routes: ["/redirect-route"],
+    outputRoot: redirectRoot,
+  });
+
+  expect(redirectManifest.complete).toBe(false);
+  expect(redirectManifest.routes).toEqual([]);
+  expect(redirectManifest.failures).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: "route",
+        message: expect.stringMatching(
+          /external.*redirect|redirect.*external/i,
+        ),
+      }),
+    ]),
+  );
+});
+
+test("does not store an asset redirected to an external final URL", async () => {
+  const redirectRoot = await mkdtemp(
+    path.join(tmpdir(), "tree-of-life-mirror-asset-redirect-"),
+  );
+  const redirectManifest = await acquireMirror({
+    sourceUrl: fixtureOrigin,
+    routes: ["/asset-redirect-page"],
+    outputRoot: redirectRoot,
+  });
+
+  expect(redirectManifest.complete).toBe(false);
+  expect(redirectManifest.routes[0].assets).toEqual([]);
+  expect(redirectManifest.failures).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: "asset",
+        message: expect.stringMatching(
+          /external.*redirect|redirect.*external/i,
+        ),
+      }),
+    ]),
+  );
+});
+
+test("recovers after a malformed sitemap locator and keeps the manifest incomplete", async () => {
+  let sitemapOrigin = "";
+  const sitemapServer = createServer((request, response) => {
+    const pathname = new URL(request.url ?? "/", "http://sitemap.test")
+      .pathname;
+    response.setHeader("content-type", "text/html; charset=utf-8");
+    if (pathname === "/sitemap.xml") {
+      response.setHeader("content-type", "application/xml");
+      response.end(
+        `<urlset><url><loc>%</loc></url><url><loc>${sitemapOrigin}/good</loc></url></urlset>`,
+      );
+      return;
+    }
+    if (pathname === "/" || pathname === "/good") {
+      response.end(`<!doctype html><p>${pathname}</p>`);
+      return;
+    }
+    response.statusCode = 404;
+    response.end("missing");
+  });
+  await new Promise<void>((resolve) => {
+    sitemapServer.listen(0, "127.0.0.1", resolve);
+  });
+  const address = sitemapServer.address();
+  if (!address || typeof address === "string") {
+    throw new Error("Sitemap fixture server did not expose a TCP port");
+  }
+  sitemapOrigin = `http://127.0.0.1:${address.port}`;
+
+  try {
+    const sitemapRoot = await mkdtemp(
+      path.join(tmpdir(), "tree-of-life-mirror-sitemap-"),
+    );
+    const sitemapManifest = await acquireMirror({
+      sourceUrl: sitemapOrigin,
+      outputRoot: sitemapRoot,
+    });
+
+    expect(sitemapManifest.routeDiscovery.diagnostics).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          severity: "error",
+          locator: "%",
+        }),
+      ]),
+    );
+    expect(sitemapManifest.routes.map((entry) => entry.route)).toContain(
+      "/good",
+    );
+    expect(sitemapManifest.complete).toBe(false);
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      sitemapServer.close((error) => (error ? reject(error) : resolve()));
+    });
+  }
+});
+
+test("marks malformed encoded Webflow templates containing first-party URLs incomplete", async () => {
+  const malformedRoot = await mkdtemp(
+    path.join(tmpdir(), "tree-of-life-mirror-malformed-template-"),
+  );
+  const malformedManifest = await acquireMirror({
+    sourceUrl: fixtureOrigin,
+    routes: ["/malformed-template"],
+    outputRoot: malformedRoot,
+  });
+
+  expect(malformedManifest.complete).toBe(false);
+  expect(malformedManifest.failures).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: "template",
+        message: expect.stringMatching(/decode.*Webflow template/i),
       }),
     ]),
   );

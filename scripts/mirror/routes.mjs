@@ -96,12 +96,21 @@ export async function discoverRoutes({
       const isSitemapIndex = /<sitemapindex\b/i.test(xml);
 
       for (const location of locations) {
-        const resolved = new URL(location, sitemapUrl);
-        if (resolved.origin !== source.origin) continue;
-        if (isSitemapIndex || resolved.pathname.endsWith(".xml")) {
-          await visitSitemap(resolved.href);
-        } else {
-          routes.add(normalizeRoute(resolved.pathname));
+        try {
+          const resolved = new URL(location, sitemapUrl);
+          if (resolved.origin !== source.origin) continue;
+          if (isSitemapIndex || resolved.pathname.endsWith(".xml")) {
+            await visitSitemap(resolved.href);
+          } else {
+            routes.add(normalizeRoute(resolved.pathname));
+          }
+        } catch (error) {
+          diagnostics.push({
+            severity: "error",
+            url: sitemapUrl,
+            locator: location,
+            message: `Invalid sitemap locator: ${error instanceof Error ? error.message : String(error)}`,
+          });
         }
       }
     } catch (error) {
@@ -118,6 +127,7 @@ export async function discoverRoutes({
     source,
     routes,
     fetchImpl,
+    diagnostics,
   });
   if (crawledRouteCount === 0) {
     diagnostics.push({
@@ -134,7 +144,12 @@ export async function discoverRoutes({
   };
 }
 
-async function crawlSameOriginLinks({ source, routes, fetchImpl }) {
+async function crawlSameOriginLinks({
+  source,
+  routes,
+  fetchImpl,
+  diagnostics,
+}) {
   const pending = [...routes];
   const queued = new Set(pending);
   const visited = new Set();
@@ -177,7 +192,18 @@ async function crawlSameOriginLinks({ source, routes, fetchImpl }) {
       }
       if (hasNonHtmlExtension(linked.pathname)) continue;
 
-      const linkedRoute = normalizeRoute(linked.pathname);
+      let linkedRoute;
+      try {
+        linkedRoute = normalizeRoute(linked.pathname);
+      } catch (error) {
+        diagnostics.push({
+          severity: "error",
+          url: new URL(route, source).href,
+          locator: href,
+          message: `Invalid discovered route: ${error instanceof Error ? error.message : String(error)}`,
+        });
+        continue;
+      }
       if (!queued.has(linkedRoute)) {
         queued.add(linkedRoute);
         pending.push(linkedRoute);

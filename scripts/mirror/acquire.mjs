@@ -85,12 +85,20 @@ export async function acquireMirror({
             throw new Error(`HTTP ${response.status} for ${fetchUrl}`);
           }
 
+          const finalUrl = new URL(response.url || fetchUrl);
+          if (!isFirstParty(finalUrl)) {
+            throw new Error(
+              `External redirect blocked for first-party asset ${fetchUrl}: ${finalUrl.href}`,
+            );
+          }
+
           const bytes = Buffer.from(await response.arrayBuffer());
           const contentType = response.headers.get("content-type") ?? "";
           const sha256 = createHash("sha256").update(bytes).digest("hex");
-          const extension = extensionFor(url, contentType);
+          const extension = extensionFor(finalUrl, contentType);
           return {
             url: fetchUrl,
+            finalUrl: finalUrl.href,
             sourceSha256: sha256,
             contentType,
             bytes,
@@ -117,7 +125,7 @@ export async function acquireMirror({
           let output = record.bytes;
           if (isCss(record)) {
             const css = record.bytes.toString("utf8");
-            const rewritten = await rewriteCss(css, new URL(record.url), {
+            const rewritten = await rewriteCss(css, new URL(record.finalUrl), {
               isFirstParty,
               localize: async (dependencyUrl) => {
                 if (nextAncestry.has(withoutHash(dependencyUrl).href)) {
@@ -170,12 +178,19 @@ export async function acquireMirror({
   for (const route of requestedRoutes) {
     const routeUrl = new URL(route, source);
     let response;
+    let pageUrl;
     try {
       response = await fetchImpl(routeUrl, {
         headers: { "user-agent": "TreeOfLifeAuthorizedMirror/1.0" },
       });
       if (!response.ok) {
         throw new Error(`HTTP ${response.status} for ${routeUrl.href}`);
+      }
+      pageUrl = new URL(response.url || routeUrl.href);
+      if (!isFirstParty(pageUrl)) {
+        throw new Error(
+          `External redirect blocked for route ${routeUrl.href}: ${pageUrl.href}`,
+        );
       }
     } catch (error) {
       failures.push({
@@ -189,7 +204,6 @@ export async function acquireMirror({
 
     const externalDependencies = [];
     const directAssetUrls = [];
-    const pageUrl = new URL(response.url || routeUrl.href);
     const htmlPath = htmlPathForRoute(route);
     const html = await response.text();
     const rewrittenHtml = await rewriteHtml(html, pageUrl, {
@@ -209,6 +223,14 @@ export async function acquireMirror({
           route,
           attribute: type,
           url: withoutHash(assetUrl).href,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      },
+      reportTemplateFailure: (error) => {
+        failures.push({
+          type: "template",
+          route,
+          url: pageUrl.href,
           message: error instanceof Error ? error.message : String(error),
         });
       },
@@ -252,7 +274,9 @@ export async function acquireMirror({
     version: 1,
     source: source.href,
     complete:
-      failures.length === 0 && routeEntries.length === requestedRoutes.length,
+      failures.length === 0 &&
+      routeEntries.length === requestedRoutes.length &&
+      !discovery.diagnostics.some((item) => item.severity === "error"),
     routeDiscovery: {
       routes: requestedRoutes,
       sitemaps: discovery.sitemaps,
@@ -393,7 +417,12 @@ async function rewriteEncodedWebflowTemplate(body, pageUrl, handlers) {
     const decoded = decodeURIComponent(encoded);
     const rewritten = await rewriteHtml(decoded, pageUrl, handlers);
     return `${leadingWhitespace}${encodeURIComponent(rewritten)}${trailingWhitespace}`;
-  } catch {
+  } catch (error) {
+    handlers.reportTemplateFailure?.(
+      new Error(
+        `Could not decode URL-encoded Webflow template at ${pageUrl.href}: ${error instanceof Error ? error.message : String(error)}`,
+      ),
+    );
     return body;
   }
 }
@@ -649,6 +678,12 @@ Options:
   if (!manifest.complete) {
     for (const failure of manifest.failures) {
       console.error(`${failure.type}: ${failure.url}: ${failure.message}`);
+    }
+    for (const diagnostic of manifest.routeDiscovery.diagnostics) {
+      if (diagnostic.severity !== "error") continue;
+      console.error(
+        `route-discovery: ${diagnostic.locator ?? diagnostic.url}: ${diagnostic.message}`,
+      );
     }
     process.exitCode = 1;
   }
