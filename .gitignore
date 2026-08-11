@@ -1,4 +1,5 @@
 .firecrawl/
+mirror/.staging/
 .worktrees/
 comparison-artifacts/visual/runs/
 comparison-artifacts/visual/latest/
