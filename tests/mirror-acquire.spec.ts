@@ -12,6 +12,15 @@ const BADGE_TEXT_URL =
   "https://d3e54v103j8qbb.cloudfront.net/img/webflow-badge-text-d2.c82cec3b78.svg";
 const PROTOCOL_RELATIVE_PLACEHOLDER_URL =
   "//d3e54v103j8qbb.cloudfront.net/img/image-placeholder.svg";
+const DYNAMIC_IFRAME_URL =
+  "https://saigcapp.blob.core.windows.net/videos/K75400046/K75400046.html";
+const ENCODED_MEDIA_URL =
+  "https://www.dropbox.com/scl/fi/example/ring.mp4?rlkey=abc&amp;st=def&amp;raw=1";
+const CANONICAL_MEDIA_URL =
+  "https://www.dropbox.com/scl/fi/example/ring.mp4?rlkey=abc&st=def&raw=1";
+const PROTOCOL_RELATIVE_RUNTIME_URL =
+  "//cdn.jsdelivr.net/npm/runtime-media@1/player.js";
+const TEMPLATE_RUNTIME_URL = "https://media.example.test/template-player.html";
 
 type MirrorManifest = {
   complete: boolean;
@@ -85,7 +94,7 @@ test.beforeAll(async () => {
 
     if (pathname === "/") {
       const encodedTemplate = encodeURIComponent(
-        `<img src="${fixtureOrigin}/assets/template.jpg" srcset="${fixtureOrigin}/assets/template-small.jpg 500w, ${fixtureOrigin}/assets/template.jpg 1000w">`,
+        `<img src="${fixtureOrigin}/assets/template.jpg" srcset="${fixtureOrigin}/assets/template-small.jpg 500w, ${fixtureOrigin}/assets/template.jpg 1000w"><script>window.templatePlayer = "${TEMPLATE_RUNTIME_URL}";</script>`,
       );
       response.setHeader("content-type", "text/html; charset=utf-8");
       response.end(`<!doctype html>
@@ -96,10 +105,12 @@ test.beforeAll(async () => {
             <link rel="preload" as="image" href="/assets/hero.jpg" imagesrcset="/assets/hero-small.jpg 500w, /assets/hero.jpg 1000w">
             <script src="/assets/webflow.js"></script>
             <script>const template = '<img src="\${imgSrc}">';</script>
+            <script>window.productMedia = { iframe: "${DYNAMIC_IFRAME_URL}", runtime: "${PROTOCOL_RELATIVE_RUNTIME_URL}" };</script>
             <script type="text/x-wf-template">${encodedTemplate}</script>
           </head>
           <body style="background-image: url('/assets/inline.png'), url('https://external.example/inline.png')">
             <img src="/assets/hero.jpg" alt="Hero">
+            <video><source src="${ENCODED_MEDIA_URL}"></video>
             <iframe src="https://player.vimeo.com/video/12345"></iframe>
             <a href="/linked">Linked route</a>
           </body>
@@ -256,6 +267,17 @@ test.beforeAll(async () => {
         headers: { "content-type": "image/svg+xml" },
       });
     }
+    if (
+      [
+        "saigcapp.blob.core.windows.net",
+        "www.dropbox.com",
+        "cdn.jsdelivr.net",
+        "media.example.test",
+        "example.com",
+      ].includes(inputUrl.hostname)
+    ) {
+      throw new Error(`Third-party dependency was fetched: ${inputUrl.href}`);
+    }
     return fetch(input, init);
   };
   manifest = await acquireMirror({
@@ -399,6 +421,31 @@ test("keeps a third-party iframe URL and reports it as an external dependency", 
     type: "iframe",
     url: "https://player.vimeo.com/video/12345",
   });
+});
+
+test("reports browser-equivalent dynamic external dependencies per route", async () => {
+  const route = manifest.routes.find((entry) => entry.route === "/");
+  expect(route?.externalDependencies).toEqual(
+    expect.arrayContaining([
+      { type: "javascript:url", url: DYNAMIC_IFRAME_URL },
+      {
+        type: "javascript:url",
+        url: `http:${PROTOCOL_RELATIVE_RUNTIME_URL}`,
+      },
+      { type: "javascript:url", url: TEMPLATE_RUNTIME_URL },
+      { type: "javascript:url", url: "https://example.com/runtime.svg" },
+      { type: "source:src", url: CANONICAL_MEDIA_URL },
+    ]),
+  );
+
+  const html = await readFile(path.join(outputRoot, "site/index.html"), "utf8");
+  expect(html).toContain(`runtime: "http:${PROTOCOL_RELATIVE_RUNTIME_URL}"`);
+  const encodedTemplate = html.match(
+    /<script type="text\/x-wf-template">([\s\S]*?)<\/script>/,
+  )?.[1];
+  expect(decodeURIComponent(encodedTemplate!)).toContain(TEMPLATE_RUNTIME_URL);
+  expect(manifest.complete).toBe(true);
+  expect(manifest.failures).toEqual([]);
 });
 
 test("discovers same-origin routes from links when the source sitemap is unavailable", async () => {

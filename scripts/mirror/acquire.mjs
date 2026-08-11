@@ -361,6 +361,22 @@ async function rewriteHtml(html, pageUrl, handlers) {
         await rewriteEncodedWebflowTemplate(templateBody, pageUrl, handlers),
         closingTag,
       );
+    } else if (
+      rawTextElement === "script" &&
+      isInlineJavaScriptTag(openingTag)
+    ) {
+      const closingTagStart = bodyAndClosingTag
+        .toLowerCase()
+        .lastIndexOf("</script");
+      const scriptBody = bodyAndClosingTag.slice(0, closingTagStart);
+      const closingTag = bodyAndClosingTag.slice(closingTagStart);
+      chunks.push(
+        rewrittenOpeningTag,
+        await rewriteJavaScript(scriptBody, pageUrl, handlers, {
+          localizeFirstParty: false,
+        }),
+        closingTag,
+      );
     } else {
       chunks.push(rewrittenOpeningTag, bodyAndClosingTag);
     }
@@ -401,12 +417,14 @@ async function rewriteMarkupTags(html, pageUrl, handlers) {
                 pageUrl,
                 `${tagName}:${lowerName}`,
                 handlers,
+                { htmlEncoded: true },
               )
             : await rewriteReference(
                 value,
                 pageUrl,
                 `${tagName}:${lowerName}`,
                 handlers,
+                { htmlEncoded: true },
               );
           return `${whitespace}${name}=${quote}${rewritten}${quote}`;
         },
@@ -483,7 +501,12 @@ async function rewriteCss(css, stylesheetUrl, handlers) {
   );
 }
 
-async function rewriteJavaScript(javascript, scriptUrl, handlers) {
+async function rewriteJavaScript(
+  javascript,
+  scriptUrl,
+  handlers,
+  { localizeFirstParty = true } = {},
+) {
   const sourceFile = ts.createSourceFile(
     scriptUrl.pathname,
     javascript,
@@ -522,12 +545,22 @@ async function rewriteJavaScript(javascript, scriptUrl, handlers) {
     } catch {
       continue;
     }
-    if (
-      !/^https?:$/.test(resolved.protocol) ||
-      !handlers.isFirstParty(resolved)
-    ) {
+    if (!/^https?:$/.test(resolved.protocol)) {
       continue;
     }
+
+    if (!handlers.isFirstParty(resolved)) {
+      handlers.reportExternal?.("javascript:url", resolved);
+      if (literal.value.startsWith("//")) {
+        replacements.push({
+          start: literal.start,
+          end: literal.end,
+          value: `${literal.quote}${escapeJavaScriptString(resolved.href, literal.quote)}${literal.quote}`,
+        });
+      }
+      continue;
+    }
+    if (!localizeFirstParty) continue;
 
     try {
       const localized = await handlers.localize(resolved);
@@ -561,7 +594,7 @@ function escapeJavaScriptString(value, quote) {
     .replace(quote === '"' ? /"/g : /'/g, `\\${quote}`);
 }
 
-async function rewriteSrcset(value, contextUrl, type, handlers) {
+async function rewriteSrcset(value, contextUrl, type, handlers, options = {}) {
   const candidates = value.split(",");
   const rewritten = [];
   for (const candidate of candidates) {
@@ -571,18 +604,25 @@ async function rewriteSrcset(value, contextUrl, type, handlers) {
       continue;
     }
     rewritten.push(
-      `${await rewriteReference(match[1], contextUrl, type, handlers)}${match[2]}`,
+      `${await rewriteReference(match[1], contextUrl, type, handlers, options)}${match[2]}`,
     );
   }
   return rewritten.join(", ");
 }
 
-async function rewriteReference(value, contextUrl, type, handlers) {
-  if (isInlineReference(value)) return value;
+async function rewriteReference(
+  value,
+  contextUrl,
+  type,
+  handlers,
+  { htmlEncoded = false } = {},
+) {
+  const semanticValue = htmlEncoded ? decodeHtmlUrlReference(value) : value;
+  if (isInlineReference(semanticValue)) return value;
 
   let resolved;
   try {
-    resolved = new URL(value, contextUrl);
+    resolved = new URL(semanticValue, contextUrl);
   } catch {
     return value;
   }
@@ -592,7 +632,7 @@ async function rewriteReference(value, contextUrl, type, handlers) {
       type.startsWith("iframe:") ? "iframe" : type,
       resolved,
     );
-    return value;
+    return semanticValue.startsWith("//") ? resolved.href : value;
   }
 
   try {
@@ -601,6 +641,13 @@ async function rewriteReference(value, contextUrl, type, handlers) {
     handlers.reportFailure?.(type, resolved, error);
     return value;
   }
+}
+
+function decodeHtmlUrlReference(value) {
+  return value
+    .replace(/&amp;/gi, "&")
+    .replace(/&#0*38;/gi, "&")
+    .replace(/&#x0*26;/gi, "&");
 }
 
 async function replaceAsync(input, expression, replacer) {
@@ -620,6 +667,13 @@ function isResourceLink(tag) {
   return /(?:^|\s)(?:stylesheet|icon|preload|modulepreload|prefetch|manifest|apple-touch-icon)(?:\s|$)/i.test(
     rel,
   );
+}
+
+function isInlineJavaScriptTag(tag) {
+  if (/\ssrc\s*=/i.test(tag)) return false;
+  const type = tag.match(/\stype\s*=\s*["']([^"']+)["']/i)?.[1];
+  if (!type) return true;
+  return /^(?:module|(?:application|text)\/javascript)$/i.test(type.trim());
 }
 
 function isConnectionHint(tag) {
