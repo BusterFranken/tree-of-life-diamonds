@@ -551,14 +551,10 @@ async function rewriteJavaScript(
     );
   }
 
-  const bindings = [];
+  const bindings = collectJavaScriptBindings(sourceFile);
   const literals = [];
   const requestExpressions = [];
   function visit(node) {
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
-      addBinding(bindings, node.name.text, node.initializer, node);
-    }
-
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
       const start = node.getStart(sourceFile);
       const quote = javascript[start];
@@ -579,7 +575,14 @@ async function rewriteJavaScript(
 
   const requestedLiteralStarts = new Set();
   const dynamicTemplateStarts = new Set();
-  for (const expression of requestExpressions) {
+  const unresolvedRequestStarts = new Set();
+  const ambiguousReceiverStarts = new Set();
+  for (const request of requestExpressions) {
+    const expression = request.ambiguousReceiver ? request.expression : request;
+    if (request.ambiguousReceiver) {
+      ambiguousReceiverStarts.add(expression.getStart(sourceFile));
+      continue;
+    }
     const resolved = resolveStaticJavaScriptExpression(
       expression,
       bindings,
@@ -590,12 +593,28 @@ async function rewriteJavaScript(
       requestedLiteralStarts.add(resolved.node.getStart(sourceFile));
     } else if (resolved?.kind === "dynamic") {
       dynamicTemplateStarts.add(resolved.node.getStart(sourceFile));
+    } else if (resolved?.kind !== "safe") {
+      unresolvedRequestStarts.add(expression.getStart(sourceFile));
     }
   }
   for (const start of dynamicTemplateStarts) {
     handlers.reportJavaScriptFailure?.(
       new Error(
         `Could not safely acquire dynamic URL template at request sink in ${scriptUrl.href} (offset ${start})`,
+      ),
+    );
+  }
+  for (const start of unresolvedRequestStarts) {
+    handlers.reportJavaScriptFailure?.(
+      new Error(
+        `Could not safely acquire unresolved URL expression at request sink in ${scriptUrl.href} (offset ${start})`,
+      ),
+    );
+  }
+  for (const start of ambiguousReceiverStarts) {
+    handlers.reportJavaScriptFailure?.(
+      new Error(
+        `Could not safely classify ambiguous request receiver in ${scriptUrl.href} (offset ${start})`,
       ),
     );
   }
@@ -660,13 +679,114 @@ function escapeJavaScriptString(value, quote) {
   return escaped.replace(quote === '"' ? /"/g : /'/g, `\\${quote}`);
 }
 
-function addBinding(bindings, name, expression, declaration) {
-  bindings.push({
-    name,
-    expression,
-    declaration,
-    scope: javaScriptScope(declaration),
-  });
+function collectJavaScriptBindings(sourceFile) {
+  const bindings = [];
+  const assignmentWrites = [];
+  function addNames(name, details) {
+    if (ts.isIdentifier(name)) {
+      bindings.push({ name: name.text, ...details });
+      return;
+    }
+    for (const element of name.elements ?? []) {
+      if (ts.isBindingElement(element)) addNames(element.name, details);
+    }
+  }
+  function visit(node) {
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isIdentifier(node.left)
+    ) {
+      assignmentWrites.push({
+        name: node.left.text,
+        expression: node.right,
+        assignment: node,
+      });
+    }
+    if (ts.isVariableDeclaration(node)) {
+      addNames(node.name, {
+        expression: node.initializer,
+        declaration: node,
+        scope: variableBindingScope(node),
+        kind: "variable",
+      });
+    } else if (ts.isParameter(node)) {
+      addNames(node.name, {
+        expression: undefined,
+        declaration: node,
+        scope: node.parent,
+        kind: "parameter",
+      });
+    } else if (
+      (ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) &&
+      node.name
+    ) {
+      bindings.push({
+        name: node.name.text,
+        expression: undefined,
+        declaration: node,
+        scope: declarationParentScope(node),
+        kind: ts.isFunctionDeclaration(node) ? "function" : "class",
+      });
+    } else if (
+      (ts.isFunctionExpression(node) || ts.isClassExpression(node)) &&
+      node.name
+    ) {
+      bindings.push({
+        name: node.name.text,
+        expression: undefined,
+        declaration: node,
+        scope: node,
+        kind: ts.isFunctionExpression(node)
+          ? "function-expression"
+          : "class-expression",
+      });
+    } else if (ts.isImportClause(node) && node.name) {
+      bindings.push({
+        name: node.name.text,
+        expression: undefined,
+        declaration: node,
+        scope: sourceFile,
+        kind: "import",
+      });
+    } else if (ts.isNamespaceImport(node) || ts.isImportSpecifier(node)) {
+      bindings.push({
+        name: node.name.text,
+        expression: undefined,
+        declaration: node,
+        scope: sourceFile,
+        kind: "import",
+      });
+    } else if (ts.isCatchClause(node) && node.variableDeclaration) {
+      addNames(node.variableDeclaration.name, {
+        expression: undefined,
+        declaration: node.variableDeclaration,
+        scope: node,
+        kind: "catch",
+      });
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(sourceFile);
+  for (const binding of bindings) binding.writes = [];
+  for (const write of assignmentWrites) {
+    const binding = findJavaScriptBinding(
+      write.name,
+      write.assignment,
+      bindings,
+      sourceFile,
+    );
+    binding?.writes.push(write);
+  }
+  for (const binding of bindings) {
+    if (
+      binding.kind === "parameter" &&
+      isWebflowJQueryFactoryParameter(binding.declaration, bindings, sourceFile)
+    ) {
+      binding.kind = "webflow-jquery-parameter";
+    }
+  }
+  return bindings;
 }
 
 function resolveStaticJavaScriptExpression(
@@ -687,9 +807,15 @@ function resolveStaticJavaScriptExpression(
     ts.isStringLiteral(expression) ||
     ts.isNoSubstitutionTemplateLiteral(expression)
   ) {
-    return isJavaScriptUrlLiteral(expression.text, allowRelativeUrls)
-      ? { kind: "static", node: expression }
-      : undefined;
+    if (expression.text.length === 0) {
+      return { kind: "safe", node: expression };
+    }
+    if (isJavaScriptUrlLiteral(expression.text, allowRelativeUrls)) {
+      return { kind: "static", node: expression };
+    }
+    return isNonNetworkJavaScriptUrl(expression.text)
+      ? { kind: "safe", node: expression }
+      : { kind: "unresolved", node: expression };
   }
   if (ts.isTemplateExpression(expression)) {
     return allowRelativeUrls || /^(?:https?:)?\/\//i.test(expression.head.text)
@@ -697,7 +823,7 @@ function resolveStaticJavaScriptExpression(
       : undefined;
   }
   if (!ts.isIdentifier(expression) || seenIdentifiers.has(expression.text)) {
-    return undefined;
+    return { kind: "unresolved", node: expression };
   }
   const binding = findJavaScriptBinding(
     expression.text,
@@ -705,9 +831,10 @@ function resolveStaticJavaScriptExpression(
     bindings,
     sourceFile,
   );
-  if (!binding?.expression) return undefined;
+  const bindingValue = javaScriptBindingValue(binding, expression, sourceFile);
+  if (!bindingValue) return { kind: "unresolved", node: expression };
   return resolveStaticJavaScriptExpression(
-    binding.expression,
+    bindingValue,
     bindings,
     sourceFile,
     allowRelativeUrls,
@@ -718,10 +845,17 @@ function resolveStaticJavaScriptExpression(
 function requestUrlExpressions(node, bindings, sourceFile) {
   if (
     ts.isBinaryExpression(node) &&
-    node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-    isRequestProperty(node.left, bindings, sourceFile)
+    node.operatorToken.kind === ts.SyntaxKind.EqualsToken
   ) {
-    return [node.right];
+    const receiverStatus = requestPropertyReceiverStatus(
+      node.left,
+      bindings,
+      sourceFile,
+    );
+    if (receiverStatus === "dom") return [node.right];
+    if (receiverStatus === "ambiguous") {
+      return [{ expression: node.right, ambiguousReceiver: true }];
+    }
   }
 
   if (ts.isCallExpression(node)) {
@@ -741,21 +875,43 @@ function requestUrlExpressions(node, bindings, sourceFile) {
     ) {
       return [...node.arguments];
     }
-    if (isNavigatorMethod(node.expression, "sendBeacon")) {
+    if (
+      isNavigatorMethod(node.expression, "sendBeacon", bindings, sourceFile)
+    ) {
       return node.arguments[0] ? [node.arguments[0]] : [];
     }
     const calleeName = expressionName(node.expression);
     if (calleeName === "setAttribute" || calleeName === "attr") {
       const attribute = staticStringValue(node.arguments[0]);
       const receiver = memberReceiver(node.expression);
-      const recognizedReceiver =
-        calleeName === "attr" ||
-        isDomReceiver(receiver, bindings, sourceFile, new Set());
-      return recognizedReceiver &&
-        isRequestAttribute(attribute) &&
-        node.arguments[1]
-        ? [node.arguments[1]]
+      if (!isRequestAttribute(attribute) || !node.arguments[1]) return [];
+      if (calleeName === "attr") {
+        return isJQueryObject(receiver, bindings, sourceFile, new Set())
+          ? [node.arguments[1]]
+          : [];
+      }
+      const receiverStatus = domReceiverStatus(
+        receiver,
+        bindings,
+        sourceFile,
+        new Set(),
+      );
+      if (receiverStatus === "dom") return [node.arguments[1]];
+      return receiverStatus === "ambiguous"
+        ? [{ expression: node.arguments[1], ambiguousReceiver: true }]
         : [];
+    }
+    if (
+      calleeName === "ajax" &&
+      isJQueryApi(
+        memberReceiver(node.expression),
+        bindings,
+        sourceFile,
+        new Set(),
+      ) &&
+      node.arguments[0]
+    ) {
+      return [jqueryAjaxUrlExpression(node.arguments[0])];
     }
     if (calleeName === "open") {
       const method = staticStringValue(node.arguments[0]);
@@ -777,6 +933,12 @@ function requestUrlExpressions(node, bindings, sourceFile) {
       ["Worker", "SharedWorker", "WebSocket", "EventSource"].includes(
         constructorName ?? "",
       ) &&
+      isUnshadowedGlobalName(
+        constructorName,
+        node.expression,
+        bindings,
+        sourceFile,
+      ) &&
       node.arguments?.[0]
     ) {
       return [node.arguments[0]];
@@ -786,20 +948,28 @@ function requestUrlExpressions(node, bindings, sourceFile) {
   return [];
 }
 
-function isRequestProperty(expression, bindings, sourceFile) {
+function requestPropertyReceiverStatus(expression, bindings, sourceFile) {
   if (ts.isPropertyAccessExpression(expression)) {
-    return (
-      isRequestAttribute(expression.name.text) &&
-      isDomReceiver(expression.expression, bindings, sourceFile, new Set())
-    );
+    return isRequestAttribute(expression.name.text)
+      ? domReceiverStatus(
+          expression.expression,
+          bindings,
+          sourceFile,
+          new Set(),
+        )
+      : "not-dom";
   }
   if (ts.isElementAccessExpression(expression)) {
-    return (
-      isRequestAttribute(staticStringValue(expression.argumentExpression)) &&
-      isDomReceiver(expression.expression, bindings, sourceFile, new Set())
-    );
+    return isRequestAttribute(staticStringValue(expression.argumentExpression))
+      ? domReceiverStatus(
+          expression.expression,
+          bindings,
+          sourceFile,
+          new Set(),
+        )
+      : "not-dom";
   }
-  return false;
+  return "not-dom";
 }
 
 function isRequestAttribute(value) {
@@ -814,21 +984,56 @@ function isJavaScriptUrlLiteral(value, allowRelativeUrls) {
     : /^(?:https?:)?\/\//i.test(value);
 }
 
+function isNonNetworkJavaScriptUrl(value) {
+  return /^(?:about|blob|data|javascript):/i.test(value);
+}
+
+function isJavaScriptScope(node) {
+  return (
+    ts.isSourceFile(node) ||
+    ts.isBlock(node) ||
+    ts.isCatchClause(node) ||
+    ts.isFunctionLike(node)
+  );
+}
+
 function javaScriptScope(node) {
   for (let current = node; current; current = current.parent) {
-    if (ts.isBlock(current) || ts.isSourceFile(current)) return current;
+    if (isJavaScriptScope(current)) return current;
   }
   return undefined;
 }
 
 function outerJavaScriptScope(scope) {
   for (let current = scope?.parent; current; current = current.parent) {
-    if (ts.isBlock(current) || ts.isSourceFile(current)) return current;
+    if (isJavaScriptScope(current)) return current;
   }
   return undefined;
 }
 
-function findJavaScriptBinding(name, useNode, bindings, sourceFile) {
+function declarationParentScope(node) {
+  return javaScriptScope(node.parent);
+}
+
+function variableBindingScope(node) {
+  const declarationList = node.parent;
+  const blockScoped =
+    ts.isVariableDeclarationList(declarationList) &&
+    (declarationList.flags & ts.NodeFlags.BlockScoped) !== 0;
+  if (blockScoped) return declarationParentScope(node);
+  for (let current = node.parent; current; current = current.parent) {
+    if (ts.isFunctionLike(current) || ts.isSourceFile(current)) return current;
+  }
+  return undefined;
+}
+
+function findJavaScriptBinding(
+  name,
+  useNode,
+  bindings,
+  sourceFile,
+  { requirePriorValue = false } = {},
+) {
   const useStart = useNode.getStart(sourceFile);
   for (
     let scope = javaScriptScope(useNode);
@@ -840,7 +1045,8 @@ function findJavaScriptBinding(name, useNode, bindings, sourceFile) {
         (binding) =>
           binding.name === name &&
           binding.scope === scope &&
-          binding.declaration.getStart(sourceFile) < useStart,
+          (!requirePriorValue ||
+            binding.declaration.getStart(sourceFile) < useStart),
       )
       .sort(
         (left, right) =>
@@ -852,27 +1058,122 @@ function findJavaScriptBinding(name, useNode, bindings, sourceFile) {
   return undefined;
 }
 
+function javaScriptBindingValue(binding, useNode, sourceFile) {
+  const state = javaScriptBindingState(binding, useNode, sourceFile);
+  return state.kind === "known" ? state.expression : undefined;
+}
+
+function javaScriptBindingState(binding, useNode, sourceFile) {
+  if (!binding) return { kind: "unknown" };
+  const useStart = useNode.getStart(sourceFile);
+  if (binding.declaration.getStart(sourceFile) >= useStart) {
+    return { kind: "unknown" };
+  }
+  const priorWrites = (binding.writes ?? [])
+    .filter((write) => write.assignment.getStart(sourceFile) < useStart)
+    .sort(
+      (left, right) =>
+        left.assignment.getStart(sourceFile) -
+        right.assignment.getStart(sourceFile),
+    );
+  if (priorWrites.length === 0) {
+    return binding.expression
+      ? { kind: "known", expression: binding.expression }
+      : { kind: "unknown" };
+  }
+  const lastDirectWrite = priorWrites.findLast((write) =>
+    isDirectSequentialAssignment(write.assignment, useNode, sourceFile),
+  );
+  const possibleWrites = lastDirectWrite
+    ? priorWrites.filter(
+        (write) =>
+          write.assignment.getStart(sourceFile) >
+          lastDirectWrite.assignment.getStart(sourceFile),
+      )
+    : priorWrites;
+  if (possibleWrites.length > 0) {
+    return {
+      kind: "ambiguous",
+      expressions: [
+        lastDirectWrite?.expression ?? binding.expression,
+        ...possibleWrites.map((write) => write.expression),
+      ].filter(Boolean),
+      mayBeUninitialized: !lastDirectWrite && !binding.expression,
+    };
+  }
+  return { kind: "known", expression: lastDirectWrite.expression };
+}
+
+function isDirectSequentialAssignment(assignment, useNode, sourceFile) {
+  const assignmentStatement = directAssignmentStatement(assignment);
+  const useStatement = directContainingStatement(useNode);
+  return (
+    assignmentStatement &&
+    useStatement &&
+    assignmentStatement.parent === useStatement.parent &&
+    assignmentStatement.getStart(sourceFile) < useStatement.getStart(sourceFile)
+  );
+}
+
+function directAssignmentStatement(assignment) {
+  let current = assignment;
+  while (ts.isParenthesizedExpression(current.parent)) {
+    current = current.parent;
+  }
+  return ts.isExpressionStatement(current.parent) &&
+    (ts.isBlock(current.parent.parent) ||
+      ts.isSourceFile(current.parent.parent))
+    ? current.parent
+    : undefined;
+}
+
+function directContainingStatement(node) {
+  for (let current = node; current.parent; current = current.parent) {
+    if (ts.isBlock(current.parent) || ts.isSourceFile(current.parent)) {
+      return ts.isStatement(current) ? current : undefined;
+    }
+    if (ts.isFunctionLike(current.parent)) return undefined;
+  }
+  return undefined;
+}
+
+function isUnshadowedGlobalName(name, useNode, bindings, sourceFile) {
+  return !findJavaScriptBinding(name, useNode, bindings, sourceFile);
+}
+
 function isGlobalFunctionCall(expression, name, bindings, sourceFile) {
   if (ts.isIdentifier(expression)) {
     return (
       expression.text === name &&
-      !findJavaScriptBinding(name, expression, bindings, sourceFile)
+      isUnshadowedGlobalName(name, expression, bindings, sourceFile)
     );
   }
   if (!ts.isPropertyAccessExpression(expression)) return false;
   return (
     expression.name.text === name &&
     ts.isIdentifier(expression.expression) &&
-    ["globalThis", "self", "window"].includes(expression.expression.text)
+    ["globalThis", "self", "window"].includes(expression.expression.text) &&
+    isUnshadowedGlobalName(
+      expression.expression.text,
+      expression.expression,
+      bindings,
+      sourceFile,
+    )
   );
 }
 
-function isNavigatorMethod(expression, name) {
+function isNavigatorMethod(expression, name, bindings, sourceFile) {
   return (
     ts.isPropertyAccessExpression(expression) &&
     expression.name.text === name &&
     ts.isIdentifier(expression.expression) &&
-    expression.expression.text === "navigator"
+    expression.expression.text === "navigator" &&
+    isUnshadowedGlobalName(
+      "navigator",
+      expression.expression,
+      bindings,
+      sourceFile,
+    )
   );
 }
 
@@ -886,7 +1187,250 @@ function memberReceiver(expression) {
   return undefined;
 }
 
-function isDomReceiver(expression, bindings, sourceFile, seenIdentifiers) {
+function domReceiverStatus(expression, bindings, sourceFile, seenIdentifiers) {
+  if (!expression) return "not-dom";
+  while (
+    ts.isParenthesizedExpression(expression) ||
+    ts.isAsExpression(expression) ||
+    ts.isNonNullExpression(expression)
+  ) {
+    expression = expression.expression;
+  }
+  if (ts.isIdentifier(expression)) {
+    if (seenIdentifiers.has(expression.text)) return "ambiguous";
+    const binding = findJavaScriptBinding(
+      expression.text,
+      expression,
+      bindings,
+      sourceFile,
+    );
+    const bindingState = javaScriptBindingState(
+      binding,
+      expression,
+      sourceFile,
+    );
+    if (bindingState.kind === "ambiguous") {
+      const possibleStatuses = bindingState.expressions.map((candidate) =>
+        domReceiverStatus(
+          candidate,
+          bindings,
+          sourceFile,
+          new Set(seenIdentifiers).add(expression.text),
+        ),
+      );
+      const hasPossibleDom = possibleStatuses.some(
+        (status) => status === "dom" || status === "ambiguous",
+      );
+      if (!hasPossibleDom) return "not-dom";
+      return !bindingState.mayBeUninitialized &&
+        possibleStatuses.every((status) => status === "dom")
+        ? "dom"
+        : "ambiguous";
+    }
+    return bindingState.kind === "known"
+      ? domReceiverStatus(
+          bindingState.expression,
+          bindings,
+          sourceFile,
+          new Set(seenIdentifiers).add(expression.text),
+        )
+      : "not-dom";
+  }
+  if (
+    ts.isBinaryExpression(expression) &&
+    expression.operatorToken.kind === ts.SyntaxKind.EqualsToken
+  ) {
+    return domReceiverStatus(
+      expression.right,
+      bindings,
+      sourceFile,
+      seenIdentifiers,
+    );
+  }
+  if (ts.isNewExpression(expression)) {
+    const constructorName = expressionName(expression.expression);
+    return ["Image", "Audio", "HTMLImageElement"].includes(
+      constructorName ?? "",
+    ) &&
+      isUnshadowedGlobalName(
+        constructorName,
+        expression.expression,
+        bindings,
+        sourceFile,
+      )
+      ? "dom"
+      : "not-dom";
+  }
+  if (!ts.isCallExpression(expression)) return "not-dom";
+  if (!ts.isPropertyAccessExpression(expression.expression)) return "not-dom";
+  const receiver = expression.expression.expression;
+  const method = expression.expression.name.text;
+  return isGlobalDocumentExpression(receiver, bindings, sourceFile) &&
+    [
+      "createElement",
+      "getElementById",
+      "querySelector",
+      "querySelectorAll",
+    ].includes(method)
+    ? "dom"
+    : "not-dom";
+}
+
+function isGlobalDocumentExpression(expression, bindings, sourceFile) {
+  if (ts.isIdentifier(expression)) {
+    return (
+      expression.text === "document" &&
+      isUnshadowedGlobalName("document", expression, bindings, sourceFile)
+    );
+  }
+  return (
+    ts.isPropertyAccessExpression(expression) &&
+    expression.name.text === "document" &&
+    ts.isIdentifier(expression.expression) &&
+    expression.expression.text === "window" &&
+    isUnshadowedGlobalName(
+      "window",
+      expression.expression,
+      bindings,
+      sourceFile,
+    )
+  );
+}
+
+function isXmlHttpRequestReceiver(expression, bindings, sourceFile) {
+  if (!expression) return false;
+  if (ts.isNewExpression(expression)) {
+    return (
+      expressionName(expression.expression) === "XMLHttpRequest" &&
+      isUnshadowedGlobalName(
+        "XMLHttpRequest",
+        expression.expression,
+        bindings,
+        sourceFile,
+      )
+    );
+  }
+  if (!ts.isIdentifier(expression)) return false;
+  const binding = findJavaScriptBinding(
+    expression.text,
+    expression,
+    bindings,
+    sourceFile,
+  );
+  const bindingValue = javaScriptBindingValue(binding, expression, sourceFile);
+  return (
+    bindingValue &&
+    ts.isNewExpression(bindingValue) &&
+    expressionName(bindingValue.expression) === "XMLHttpRequest" &&
+    isUnshadowedGlobalName(
+      "XMLHttpRequest",
+      bindingValue.expression,
+      bindings,
+      sourceFile,
+    )
+  );
+}
+
+const WEBFLOW_JQUERY_MODULES = new Set([
+  "brand",
+  "commerce",
+  "dropdown",
+  "editor",
+  "focus",
+  "focus-visible",
+  "forms",
+  "ix2",
+  "links",
+  "navbar",
+  "scroll",
+  "slider",
+  "tabs",
+  "touch",
+]);
+
+function isWebflowJQueryFactoryParameter(parameter, bindings, sourceFile) {
+  const factory = parameter.parent;
+  if (!ts.isFunctionLike(factory) || factory.parameters[0] !== parameter) {
+    return false;
+  }
+
+  let hasModuleExportsAssignment = false;
+  for (let current = factory; current.parent; current = current.parent) {
+    const parent = current.parent;
+    if (
+      ts.isBinaryExpression(parent) &&
+      parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isPropertyAccessExpression(parent.left) &&
+      parent.left.name.text === "exports"
+    ) {
+      hasModuleExportsAssignment = true;
+    }
+    if (ts.isCallExpression(parent)) {
+      const callee = parent.expression;
+      const moduleName = staticStringValue(parent.arguments[0]);
+      const directWebflowDefine =
+        ts.isPropertyAccessExpression(callee) &&
+        callee.name.text === "define" &&
+        ts.isIdentifier(callee.expression) &&
+        callee.expression.text === "Webflow" &&
+        isUnshadowedGlobalName(
+          "Webflow",
+          callee.expression,
+          bindings,
+          sourceFile,
+        );
+      const bundledWebflowDefine =
+        ts.isPropertyAccessExpression(callee) &&
+        callee.name.text === "define" &&
+        hasModuleExportsAssignment &&
+        isBundledWebflowApi(callee.expression, bindings, sourceFile);
+      return (
+        WEBFLOW_JQUERY_MODULES.has(moduleName ?? "") &&
+        (directWebflowDefine || bundledWebflowDefine)
+      );
+    }
+    if (ts.isStatement(parent) || ts.isSourceFile(parent)) break;
+  }
+  return false;
+}
+
+function isBundledWebflowApi(expression, bindings, sourceFile) {
+  if (!ts.isIdentifier(expression)) return false;
+  const binding = findJavaScriptBinding(
+    expression.text,
+    expression,
+    bindings,
+    sourceFile,
+  );
+  const bindingValue = javaScriptBindingValue(binding, expression, sourceFile);
+  if (
+    !bindingValue ||
+    !ts.isCallExpression(bindingValue) ||
+    !ts.isIdentifier(bindingValue.expression) ||
+    bindingValue.arguments.length !== 1 ||
+    !ts.isNumericLiteral(bindingValue.arguments[0]) ||
+    bindingValue.arguments[0].text !== "43949"
+  ) {
+    return false;
+  }
+  const loaderBinding = findJavaScriptBinding(
+    bindingValue.expression.text,
+    bindingValue.expression,
+    bindings,
+    sourceFile,
+  );
+  if (loaderBinding?.kind !== "parameter") return false;
+  const factory = loaderBinding.declaration.parent;
+  return (
+    ts.isFunctionExpression(factory) &&
+    factory.parameters[2] === loaderBinding.declaration &&
+    ts.isPropertyAssignment(factory.parent) &&
+    factory.parent.initializer === factory &&
+    ts.isNumericLiteral(factory.parent.name)
+  );
+}
+
+function isJQueryApi(expression, bindings, sourceFile, seenIdentifiers) {
   if (!expression) return false;
   while (
     ts.isParenthesizedExpression(expression) ||
@@ -903,53 +1447,115 @@ function isDomReceiver(expression, bindings, sourceFile, seenIdentifiers) {
       bindings,
       sourceFile,
     );
-    return binding?.expression
-      ? isDomReceiver(
-          binding.expression,
+    if (!binding) {
+      return ["$", "jQuery"].includes(expression.text);
+    }
+    if (binding.kind === "webflow-jquery-parameter") return true;
+    const bindingValue = javaScriptBindingValue(
+      binding,
+      expression,
+      sourceFile,
+    );
+    return bindingValue
+      ? isJQueryApi(
+          bindingValue,
           bindings,
           sourceFile,
           new Set(seenIdentifiers).add(expression.text),
         )
       : false;
   }
-  if (ts.isNewExpression(expression)) {
-    return ["Image", "Audio", "HTMLImageElement"].includes(
-      expressionName(expression.expression) ?? "",
-    );
-  }
-  if (!ts.isCallExpression(expression)) return false;
-  if (!ts.isPropertyAccessExpression(expression.expression)) return false;
-  const receiver = expression.expression.expression;
-  const method = expression.expression.name.text;
   return (
-    ts.isIdentifier(receiver) &&
-    receiver.text === "document" &&
-    [
-      "createElement",
-      "getElementById",
-      "querySelector",
-      "querySelectorAll",
-    ].includes(method)
+    ts.isPropertyAccessExpression(expression) &&
+    ["$", "jQuery"].includes(expression.name.text) &&
+    ts.isIdentifier(expression.expression) &&
+    expression.expression.text === "window" &&
+    isUnshadowedGlobalName(
+      "window",
+      expression.expression,
+      bindings,
+      sourceFile,
+    )
   );
 }
 
-function isXmlHttpRequestReceiver(expression, bindings, sourceFile) {
+function isJQueryObject(expression, bindings, sourceFile, seenIdentifiers) {
   if (!expression) return false;
-  if (ts.isNewExpression(expression)) {
-    return expressionName(expression.expression) === "XMLHttpRequest";
+  while (
+    ts.isParenthesizedExpression(expression) ||
+    ts.isAsExpression(expression) ||
+    ts.isNonNullExpression(expression)
+  ) {
+    expression = expression.expression;
   }
-  if (!ts.isIdentifier(expression)) return false;
-  const binding = findJavaScriptBinding(
-    expression.text,
-    expression,
-    bindings,
-    sourceFile,
-  );
+  if (ts.isIdentifier(expression)) {
+    if (seenIdentifiers.has(expression.text)) return false;
+    const binding = findJavaScriptBinding(
+      expression.text,
+      expression,
+      bindings,
+      sourceFile,
+    );
+    const bindingValue = javaScriptBindingValue(
+      binding,
+      expression,
+      sourceFile,
+    );
+    return bindingValue
+      ? isJQueryObject(
+          bindingValue,
+          bindings,
+          sourceFile,
+          new Set(seenIdentifiers).add(expression.text),
+        )
+      : false;
+  }
+  if (!ts.isCallExpression(expression)) return false;
+  if (
+    isJQueryApi(expression.expression, bindings, sourceFile, seenIdentifiers)
+  ) {
+    return true;
+  }
+  if (!ts.isPropertyAccessExpression(expression.expression)) return false;
   return (
-    binding?.expression &&
-    ts.isNewExpression(binding.expression) &&
-    expressionName(binding.expression.expression) === "XMLHttpRequest"
+    ["children", "closest", "eq", "filter", "find", "first", "last"].includes(
+      expression.expression.name.text,
+    ) &&
+    isJQueryObject(
+      expression.expression.expression,
+      bindings,
+      sourceFile,
+      seenIdentifiers,
+    )
   );
+}
+
+function jqueryAjaxUrlExpression(options) {
+  while (ts.isParenthesizedExpression(options)) options = options.expression;
+  if (!ts.isObjectLiteralExpression(options)) return options;
+  for (const property of options.properties) {
+    if (
+      ts.isPropertyAssignment(property) &&
+      staticPropertyName(property.name) === "url"
+    ) {
+      return property.initializer;
+    }
+    if (
+      ts.isShorthandPropertyAssignment(property) &&
+      property.name.text === "url"
+    ) {
+      return property.name;
+    }
+  }
+  return options;
+}
+
+function staticPropertyName(name) {
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name)) return name.text;
+  if (ts.isComputedPropertyName(name)) {
+    return staticStringValue(name.expression);
+  }
+  return undefined;
 }
 
 function expressionName(expression) {

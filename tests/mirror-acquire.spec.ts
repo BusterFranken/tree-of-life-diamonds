@@ -44,6 +44,25 @@ const FALSE_SINK_URLS = [
   "https://logs.example.test/message",
   "https://config.example.test/value",
 ];
+const ASSIGNED_FIRST_PARTY_URL =
+  "https://cdn.prod.website-files.com/site/assigned-runtime.jpg";
+const WEBFLOW_COOKIE_CHECK_URL =
+  "https://webflow.com/site/third-party-cookie-check.html";
+const TURNSTILE_SCRIPT_URL =
+  "https://challenges.cloudflare.com/turnstile/v0/api.js";
+const WEBFLOW_AJAX_URL = "https://ajax-runtime.example.test/media.json";
+const SHADOWED_FALSE_SINK_URLS = [
+  "https://shadowed.example.test/parameter-fetch.json",
+  "https://shadowed.example.test/window-fetch.json",
+  "https://shadowed.example.test/hoisted-fetch.json",
+  "https://shadowed.example.test/class-worker.js",
+  "https://shadowed.example.test/helper-attr.jpg",
+  "https://shadowed.example.test/custom-webflow-ajax.json",
+  "https://shadowed.example.test/custom-bundled-ajax.json",
+  "https://shadowed.example.test/local-factory.json",
+];
+const IMPORT_SHADOWED_FETCH_URL =
+  "https://shadowed.example.test/import-fetch.json";
 
 type MirrorManifest = {
   complete: boolean;
@@ -208,6 +227,63 @@ test.beforeAll(async () => {
       return;
     }
 
+    if (pathname === "/unresolved-request-expressions") {
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.end(`<!doctype html><script>
+        const assetName = "hero";
+        fetch("/assets/" + assetName + ".jpg");
+        fetch(buildUrl());
+        const image = document.createElement("img");
+        image.src = unresolvedImageUrl;
+        const emptyFrame = document.createElement("iframe");
+        emptyFrame.src = "";
+      </script>`);
+      return;
+    }
+
+    if (pathname === "/shadowed-module-import") {
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.end(`<!doctype html><script type="module">
+        import fetch from "data:text/javascript,export default () => {}";
+        fetch("${IMPORT_SHADOWED_FETCH_URL}");
+      </script>`);
+      return;
+    }
+
+    if (pathname === "/reassigned-dataflow") {
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.end(`<!doctype html><script>
+        let runtimeUrl = "/assets/known.jpg";
+        runtimeUrl = buildUrl();
+        fetch(runtimeUrl);
+
+        let actualImage = {};
+        actualImage = document.createElement("img");
+        actualImage.src = "/assets/actual.jpg";
+
+        let staleImage = document.createElement("img");
+        staleImage = {};
+        staleImage.src = "https://external.example/not-a-dom-request.jpg";
+
+        let conditionalUrl = "/assets/conditional-a.jpg";
+        if (condition) conditionalUrl = "/assets/conditional-b.jpg";
+        fetch(conditionalUrl);
+
+        let conditionalImage = {};
+        if (condition) conditionalImage = document.createElement("img");
+        conditionalImage.src = "https://external.example/conditional-dom.jpg";
+
+        let conditionallyClearedImage = document.createElement("img");
+        if (condition) conditionallyClearedImage = {};
+        conditionallyClearedImage.src = "https://external.example/conditional-object.jpg";
+
+        let trie = this;
+        if (condition) trie = trie.getChildTrie("segment");
+        trie.data = "https://external.example/not-a-dom-data-property.json";
+      </script>`);
+      return;
+    }
+
     if (pathname === "/malformed-script") {
       response.setHeader("content-type", "text/html; charset=utf-8");
       response.end(
@@ -255,6 +331,47 @@ test.beforeAll(async () => {
         const external = "https://example.com/runtime.svg";
         const stripeDocs = "${STRIPE_DOCS_URL}";
         document.createElement("a").href = stripeDocs;
+        let assignedImage;
+        (assignedImage = document.createElement("img")).src = "${ASSIGNED_FIRST_PARTY_URL}";
+        let cookieFrame;
+        (cookieFrame = window.document.createElement("iframe")).src = "${WEBFLOW_COOKIE_CHECK_URL}";
+        let turnstileScript;
+        (turnstileScript = document.createElement("script")).src = "${TURNSTILE_SCRIPT_URL}";
+        const webflowModules = {
+          64054: function(e, t, n) {
+            const r = n(43949);
+            r.define("forms", e.exports = function(e, t) {
+              e.ajax({ url: "${WEBFLOW_AJAX_URL}", dataType: "json" });
+            });
+          }
+        };
+        function customApi(fetch) { fetch("${SHADOWED_FALSE_SINK_URLS[0]}"); }
+        function customWindow(window) { window.fetch("${SHADOWED_FALSE_SINK_URLS[1]}"); }
+        function customHoistedFetch() {
+          fetch("${SHADOWED_FALSE_SINK_URLS[2]}");
+          function fetch() {}
+        }
+        function customWorker() {
+          new Worker("${SHADOWED_FALSE_SINK_URLS[3]}");
+          class Worker {}
+        }
+        const helper = { attr() {} };
+        helper.attr("src", "${SHADOWED_FALSE_SINK_URLS[4]}");
+        function customWebflowFactory() {
+          const Webflow = { define() {} };
+          Webflow.define("forms", function(e) {
+            e.ajax({ url: "${SHADOWED_FALSE_SINK_URLS[5]}" });
+          });
+          const custom = { define() {} };
+          custom.define("forms", e.exports = function(e) {
+            e.ajax({ url: "${SHADOWED_FALSE_SINK_URLS[6]}" });
+          });
+          function localFactory() { return { define() {} }; }
+          const local = localFactory(43949);
+          local.define("forms", module.exports = function($) {
+            $.ajax({ url: "${SHADOWED_FALSE_SINK_URLS[7]}" });
+          });
+        }
         // ${BADGE_ICON_URL} is documentation, not a JavaScript URL literal.
         `,
       },
@@ -286,6 +403,22 @@ test.beforeAll(async () => {
       "/assets/bare-relative.jpg": {
         contentType: "image/jpeg",
         body: "bare-relative-image",
+      },
+      "/assets/known.jpg": {
+        contentType: "image/jpeg",
+        body: "stale-known-image",
+      },
+      "/assets/actual.jpg": {
+        contentType: "image/jpeg",
+        body: "actual-image",
+      },
+      "/assets/conditional-a.jpg": {
+        contentType: "image/jpeg",
+        body: "conditional-a-image",
+      },
+      "/assets/conditional-b.jpg": {
+        contentType: "image/jpeg",
+        body: "conditional-b-image",
       },
       "/shared/data.json": {
         contentType: "application/json",
@@ -366,6 +499,10 @@ test.beforeAll(async () => {
         "docs.example.test",
         "logs.example.test",
         "config.example.test",
+        "webflow.com",
+        "challenges.cloudflare.com",
+        "ajax-runtime.example.test",
+        "shadowed.example.test",
       ].includes(inputUrl.hostname)
     ) {
       throw new Error(`Third-party dependency was fetched: ${inputUrl.href}`);
@@ -468,6 +605,7 @@ test("localizes recognized first-party URL literals in downloaded JavaScript", a
     BADGE_ICON_URL,
     BADGE_TEXT_URL,
     `http:${PROTOCOL_RELATIVE_PLACEHOLDER_URL}`,
+    ASSIGNED_FIRST_PARTY_URL,
   ]);
   expect(route.assets).toEqual(
     expect.arrayContaining([
@@ -478,6 +616,34 @@ test("localizes recognized first-party URL literals in downloaded JavaScript", a
       }),
     ]),
   );
+});
+
+test("recognizes assignment-derived DOM and Webflow jQuery request sinks", async () => {
+  const route = manifest.routes.find((entry) => entry.route === "/");
+  const runtime = route?.assets.find((asset) =>
+    asset.url.endsWith("/assets/webflow.js"),
+  );
+  expect(runtime).toBeTruthy();
+
+  const javascript = await readFile(
+    path.join(outputRoot, "site", runtime!.localPath),
+    "utf8",
+  );
+  expect(javascript).not.toContain(ASSIGNED_FIRST_PARTY_URL);
+  expect(javascript).toMatch(
+    /\(assignedImage = document\.createElement\("img"\)\)\.src = "\/assets\/[a-f0-9]{64}\.jpg"/,
+  );
+  expect(runtime?.dependencies).toContain(ASSIGNED_FIRST_PARTY_URL);
+  for (const url of [
+    WEBFLOW_COOKIE_CHECK_URL,
+    TURNSTILE_SCRIPT_URL,
+    WEBFLOW_AJAX_URL,
+  ]) {
+    expect(route?.externalDependencies).toContainEqual({
+      type: "javascript:url",
+      url,
+    });
+  }
 });
 
 test("names every downloaded asset after the SHA-256 of its written bytes", async () => {
@@ -606,6 +772,46 @@ test("does not treat custom APIs with request-like names as browser sinks", () =
   }
 });
 
+test("does not treat shadowed browser globals or arbitrary attr methods as request sinks", async () => {
+  const route = manifest.routes.find((entry) => entry.route === "/");
+  const runtime = route?.assets.find((asset) =>
+    asset.url.endsWith("/assets/webflow.js"),
+  );
+  const javascript = await readFile(
+    path.join(outputRoot, "site", runtime!.localPath),
+    "utf8",
+  );
+
+  for (const url of SHADOWED_FALSE_SINK_URLS) {
+    expect(javascript).toContain(url);
+    expect(route?.externalDependencies).not.toContainEqual(
+      expect.objectContaining({ url }),
+    );
+  }
+});
+
+test("does not treat an imported fetch binding as the browser global", async () => {
+  const moduleRoot = await mkdtemp(
+    path.join(tmpdir(), "tree-of-life-mirror-import-shadow-"),
+  );
+  const moduleManifest = await acquireMirror({
+    sourceUrl: fixtureOrigin,
+    routes: ["/shadowed-module-import"],
+    outputRoot: moduleRoot,
+  });
+  const html = await readFile(
+    path.join(moduleRoot, "site/shadowed-module-import/index.html"),
+    "utf8",
+  );
+
+  expect(moduleManifest.complete).toBe(true);
+  expect(moduleManifest.failures).toEqual([]);
+  expect(html).toContain(IMPORT_SHADOWED_FETCH_URL);
+  expect(moduleManifest.routes[0].externalDependencies).not.toContainEqual(
+    expect.objectContaining({ url: IMPORT_SHADOWED_FETCH_URL }),
+  );
+});
+
 test("reports only URL values that flow to runtime request sinks", () => {
   const route = manifest.routes.find((entry) => entry.route === "/");
   expect(route?.externalDependencies).not.toContainEqual(
@@ -634,6 +840,94 @@ test("marks interpolated URL templates at request sinks incomplete", async () =>
       expect.objectContaining({
         type: "javascript",
         message: expect.stringMatching(/dynamic.*template/i),
+      }),
+    ]),
+  );
+});
+
+test("marks every unresolved recognized request expression incomplete", async () => {
+  const unresolvedRoot = await mkdtemp(
+    path.join(tmpdir(), "tree-of-life-mirror-unresolved-requests-"),
+  );
+  const unresolvedManifest = await acquireMirror({
+    sourceUrl: fixtureOrigin,
+    routes: ["/unresolved-request-expressions"],
+    outputRoot: unresolvedRoot,
+  });
+
+  expect(unresolvedManifest.complete).toBe(false);
+  expect(unresolvedManifest.failures).toHaveLength(3);
+  expect(unresolvedManifest.failures).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: "javascript",
+        message: expect.stringMatching(/unresolved.*request sink/i),
+      }),
+    ]),
+  );
+});
+
+test("uses the latest safe direct assignment for URL and DOM receiver dataflow", async () => {
+  const dataflowRoot = await mkdtemp(
+    path.join(tmpdir(), "tree-of-life-mirror-reassigned-dataflow-"),
+  );
+  const dataflowManifest = await acquireMirror({
+    sourceUrl: fixtureOrigin,
+    routes: ["/reassigned-dataflow"],
+    outputRoot: dataflowRoot,
+  });
+  const html = await readFile(
+    path.join(dataflowRoot, "site/reassigned-dataflow/index.html"),
+    "utf8",
+  );
+  const route = dataflowManifest.routes[0];
+
+  expect(dataflowManifest.complete).toBe(false);
+  expect(dataflowManifest.failures).toHaveLength(4);
+  expect(dataflowManifest.failures).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: "javascript",
+        message: expect.stringMatching(/unresolved.*request sink/i),
+      }),
+      expect.objectContaining({
+        type: "javascript",
+        message: expect.stringMatching(/ambiguous.*receiver/i),
+      }),
+    ]),
+  );
+  expect(route.assets).not.toContainEqual(
+    expect.objectContaining({ url: `${fixtureOrigin}/assets/known.jpg` }),
+  );
+  expect(route.assets).toContainEqual(
+    expect.objectContaining({ url: `${fixtureOrigin}/assets/actual.jpg` }),
+  );
+  expect(route.assets).not.toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        url: `${fixtureOrigin}/assets/conditional-a.jpg`,
+      }),
+      expect.objectContaining({
+        url: `${fixtureOrigin}/assets/conditional-b.jpg`,
+      }),
+    ]),
+  );
+  expect(html).toMatch(/actualImage\.src = "\.\.\/assets\/[a-f0-9]{64}\.jpg"/);
+  expect(route.externalDependencies).not.toContainEqual(
+    expect.objectContaining({
+      url: "https://external.example/not-a-dom-request.jpg",
+    }),
+  );
+  expect(route.externalDependencies).not.toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        url: "https://external.example/conditional-dom.jpg",
+      }),
+      expect.objectContaining({
+        url: "https://external.example/conditional-object.jpg",
+      }),
+      expect.objectContaining({
+        url: "https://external.example/not-a-dom-data-property.json",
       }),
     ]),
   );
