@@ -13,6 +13,7 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "mirror:acquire": "node scripts/mirror/acquire.mjs",
+    "mirror:serve": "node scripts/mirror/serve.mjs",
     "audit:source": "node scripts/audit-source.mjs",
     "audit:interactions": "node scripts/audit-detailed-interactions.mjs",
     "audit:home-geometry": "node scripts/inspect-home-geometry.mjs",

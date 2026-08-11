@@ -28,6 +28,7 @@ npm start
 - `npm test` — focused catalog unit tests
 - `npm run test:e2e` — Playwright route, responsive, interaction, commerce, and form tests
 - `npm run mirror:acquire` — capture the authorized published Webflow routes and first-party assets into `mirror/`
+- `npm run mirror:serve` — serve the captured Webflow mirror at `http://127.0.0.1:4173`
 - `npm run audit:source` — re-capture the authorized public source audit
 - `npm run audit:interactions` — run the 72-profile source/local scroll matrix plus menu, drawer, hover, focus, gallery, accordion, filter, cart, and form probes
 - `npm run audit:home-geometry` — compare computed element, text-range, image, and section geometry on the source/local home page at all three target widths
@@ -46,6 +47,13 @@ does not submit forms or commerce requests. To inspect route discovery without w
 the mirror, run `npm run mirror:acquire -- --dry-run`. Use `--source`, repeatable
 `--route`, and `--output` to exercise an explicitly authorized fixture or alternate
 output directory.
+
+Run `npm run mirror:serve` to expose `mirror/site/` directly without the Next.js
+runtime or a source-site fallback. Captured routes such as `/4cs` and
+`/product/K75400046` resolve to their route-local `index.html`; query strings and
+browser fragments retain that route. Override the loopback host, port, or mirror root
+with `--host`, `--port`, and `--root` (or `MIRROR_HOST`, `MIRROR_PORT`, and
+`MIRROR_ROOT`). Missing and traversal paths return 404 and are never proxied.
 
 The visual harness defaults to the authorized Webflow source and `http://127.0.0.1:3000` locally; override either with `SOURCE_URL` or `LOCAL_URL`. Every capture pins device scale factor 1, light color scheme, `en-US`, UTC, reduced motion, disabled animations, font readiness, and CSS-scale screenshots. Generated run artifacts live below `comparison-artifacts/visual/runs/`, while the browser-readable latest report is `comparison-artifacts/visual/latest/index.html`. A source interaction control that cannot be exposed is recorded as an explicit skipped case with its reason; it is never silently omitted.
 
