@@ -189,7 +189,7 @@ test.beforeAll(async () => {
     if (pathname === "/second") {
       response.setHeader("content-type", "text/html; charset=utf-8");
       response.end(
-        '<!doctype html><link rel="stylesheet" href="/assets/site.css"><main>Second route</main>',
+        '<!doctype html><html><head><link rel="stylesheet" href="/assets/site.css"></head><body><main>Second route</main></body></html>',
       );
       return;
     }
@@ -592,7 +592,9 @@ test("rewrites first-party stylesheet, script, and image references to content-a
   expect(html).toMatch(/href="assets\/[a-f0-9]{64}\.css"/);
   expect(html).toMatch(/src="assets\/[a-f0-9]{64}\.js"/);
   expect(html).toMatch(/src="assets\/[a-f0-9]{64}\.jpg"/);
-  expect(html.indexOf('.css"')).toBeLessThan(html.indexOf('.js"'));
+  expect(html.indexOf('.css"')).toBeLessThan(
+    html.search(/src="assets\/[a-f0-9]{64}\.js"/),
+  );
 
   const route = manifest.routes.find((entry) => entry.route === "/");
   expect(route?.html).toBe("index.html");
@@ -603,6 +605,89 @@ test("rewrites first-party stylesheet, script, and image references to content-a
       expect.objectContaining({ url: `${fixtureOrigin}/assets/hero.jpg` }),
     ]),
   );
+});
+
+test("installs one local commerce adapter immediately after every captured head and before Webflow", async () => {
+  // Removing the per-route installation, duplicating it, or placing it after captured runtime scripts must fail this contract.
+  for (const route of manifest.routes) {
+    const html = await readFile(
+      path.join(outputRoot, "site", route.html),
+      "utf8",
+    );
+    const adapterTag =
+      '<script src="/local-commerce/local-commerce.js" data-local-commerce="true"></script>';
+
+    expect(html.match(/data-local-commerce="true"/g)).toHaveLength(1);
+    expect(html).toMatch(
+      new RegExp(
+        `<head[^>]*>${adapterTag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
+        "i",
+      ),
+    );
+    const capturedRuntimeIndex = html.search(
+      /<script\b(?![^>]*data-local-commerce)/i,
+    );
+    if (capturedRuntimeIndex !== -1) {
+      expect(html.indexOf(adapterTag)).toBeLessThan(capturedRuntimeIndex);
+    }
+  }
+});
+
+test("copies the committed browser source as the generated local commerce asset", async () => {
+  // A stale generated browser file must not diverge from the reviewed source installed by acquisition.
+  const [source, generated] = await Promise.all([
+    readFile(path.resolve("scripts/mirror/client/local-commerce.js"), "utf8"),
+    readFile(
+      path.join(outputRoot, "site/local-commerce/local-commerce.js"),
+      "utf8",
+    ),
+  ]);
+
+  expect(generated).toBe(source);
+});
+
+test("installer is idempotent and leaves raw-text lookalikes byte-for-byte intact", async () => {
+  // Whole-document replacement would corrupt or mistake lookalikes inside script, style, textarea, or title bodies.
+  const installerRoot = await mkdtemp(
+    path.join(tmpdir(), "tree-of-life-local-commerce-installer-"),
+  );
+  const siteRoot = path.join(installerRoot, "site");
+  const clientSourcePath = path.join(installerRoot, "local-commerce.js");
+  const routePath = path.join(siteRoot, "raw-text/index.html");
+  const lookalike =
+    '<script src="/local-commerce/local-commerce.js" data-local-commerce="true"></script>';
+  const scriptLookalike = lookalike.replace("</script>", "<\\/script>");
+  const input = `<!doctype html><html><head><title>${lookalike}</title><script>const lookalike = ${JSON.stringify(scriptLookalike)};</script><style>/* ${lookalike} */</style></head><body><textarea>${lookalike}</textarea></body></html>`;
+  const expected = input.replace("<head>", `<head>${lookalike}`);
+  await mkdir(path.dirname(routePath), { recursive: true });
+  await writeFile(routePath, input);
+  await writeFile(clientSourcePath, "window.fixtureLocalCommerce = true;\n");
+
+  const installerUrl = pathToFileURL(
+    path.resolve("scripts/mirror/install-local-commerce.mjs"),
+  ).href;
+  const { installLocalCommerce } = (await import(installerUrl)) as {
+    installLocalCommerce: (options: {
+      siteRoot: string;
+      routes: Array<{ html: string }>;
+      clientSourcePath: string;
+    }) => Promise<void>;
+  };
+  const options = {
+    siteRoot,
+    routes: [{ html: "raw-text/index.html" }],
+    clientSourcePath,
+  };
+  await installLocalCommerce(options);
+  const once = await readFile(routePath, "utf8");
+  await installLocalCommerce(options);
+  const twice = await readFile(routePath, "utf8");
+
+  expect(once).toBe(expected);
+  expect(twice).toBe(expected);
+  await expect(
+    readFile(path.join(siteRoot, "local-commerce/local-commerce.js"), "utf8"),
+  ).resolves.toBe("window.fixtureLocalCommerce = true;\n");
 });
 
 test("writes a local commerce catalogue only for supplied product routes with local image paths", async () => {

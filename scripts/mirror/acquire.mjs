@@ -11,6 +11,7 @@ import {
   normalizeRoute,
 } from "./routes.mjs";
 import { buildLocalCommerceCatalog } from "./local-commerce-catalog.mjs";
+import { installLocalCommerce } from "./install-local-commerce.mjs";
 
 const WEBFLOW_ASSET_HOSTS = new Set([
   "assets.website-files.com",
@@ -371,6 +372,15 @@ export async function acquireMirror({
       message: error instanceof Error ? error.message : String(error),
     });
   }
+
+  await installLocalCommerce({
+    siteRoot,
+    routes: routeEntries,
+    clientSourcePath: path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "client/local-commerce.js",
+    ),
+  });
 
   const manifest = {
     version: 1,
