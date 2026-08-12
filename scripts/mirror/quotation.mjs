@@ -183,7 +183,7 @@ export function createQuotationHandler({
 
     const address = request.socket.remoteAddress ?? "unknown";
     if (!rateLimiter(address)) {
-      sendJson(response, 429, {
+      sendJsonAndCloseRequest(request, response, 429, {
         ok: false,
         code: "rate-limit-exceeded",
       });

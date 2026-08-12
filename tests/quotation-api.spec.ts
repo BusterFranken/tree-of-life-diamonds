@@ -255,6 +255,65 @@ async function postChunkedOverflowWithoutEnding(origin: string): Promise<{
   });
 }
 
+async function postChunkedRateLimitedWithoutEnding(origin: string): Promise<{
+  status: number;
+  headers: string;
+  body: unknown;
+  closedByServer: boolean;
+}> {
+  const target = new URL("/api/quotation", origin);
+  return new Promise((resolve, reject) => {
+    let responseText = "";
+    let settled = false;
+    const socket = createConnection({
+      host: target.hostname,
+      port: Number(target.port),
+    });
+    const finish = (closedByServer: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      if (!socket.destroyed) socket.destroy();
+      const [head, responseBody] = responseText.split("\r\n\r\n", 2);
+      const status = Number(head?.match(/^HTTP\/1\.1 (\d{3})/)?.[1]);
+      if (!status || !responseBody) {
+        reject(new Error("Rate-limit response was incomplete before close"));
+        return;
+      }
+      resolve({
+        status,
+        headers: head,
+        body: JSON.parse(responseBody),
+        closedByServer,
+      });
+    };
+    const timeout = setTimeout(() => finish(false), 300);
+
+    socket.setEncoding("utf8");
+    socket.on("connect", () => {
+      socket.write(
+        [
+          "POST /api/quotation HTTP/1.1",
+          `Host: ${target.host}`,
+          `Origin: ${origin}`,
+          "Content-Type: application/json",
+          "Transfer-Encoding: chunked",
+          "Connection: keep-alive",
+          "",
+          "1",
+          "{",
+          "",
+        ].join("\r\n"),
+      );
+    });
+    socket.on("data", (chunk: string) => {
+      responseText += chunk;
+    });
+    socket.on("close", () => finish(true));
+    socket.on("error", reject);
+  });
+}
+
 test("redirects GET and HEAD checkout requests without serving captured checkout bytes", async () => {
   const running = await startQuotationServer();
   try {
@@ -622,6 +681,23 @@ test("counts malformed eligible POST attempts against the client rate limit", as
       ok: false,
       code: "rate-limit-exceeded",
     });
+    expect(running.deliveries).toEqual([]);
+  } finally {
+    await close(running.server);
+  }
+});
+
+test("closes a rate-limited chunked request without waiting for its body to end", async () => {
+  const running = await startQuotationServer({ rateLimiter: () => false });
+  try {
+    const result = await postChunkedRateLimitedWithoutEnding(running.origin);
+    expect(result.status).toBe(429);
+    expect(result.headers.toLowerCase()).toContain("connection: close");
+    expect(result.body).toEqual({
+      ok: false,
+      code: "rate-limit-exceeded",
+    });
+    expect(result.closedByServer).toBe(true);
     expect(running.deliveries).toEqual([]);
   } finally {
     await close(running.server);
