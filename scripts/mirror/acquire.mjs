@@ -413,7 +413,19 @@ async function rewriteHtml(html, pageUrl, handlers) {
     cursor = match.index + match[0].length;
   }
   chunks.push(await rewriteMarkupTags(html.slice(cursor), pageUrl, handlers));
-  return chunks.join("");
+  return removeWebflowBranding(chunks.join(""));
+}
+
+function removeWebflowBranding(html) {
+  return html
+    .replace(
+      /\sdata-wf-(?:domain|status)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi,
+      "",
+    )
+    .replace(
+      /<a\b(?=[^>]*\bclass\s*=\s*(["'])[^"']*\bw-webflow-badge\b[^"']*\1)[^>]*>[\s\S]*?<\/a\s*>/gi,
+      "",
+    );
 }
 
 async function rewriteMarkupTags(html, pageUrl, handlers) {

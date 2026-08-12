@@ -227,6 +227,20 @@ test.beforeAll(async () => {
       return;
     }
 
+    if (pathname === "/branding") {
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.end(`<!doctype html>
+        <html data-wf-domain="published.example.webflow.io" data-wf-status="1">
+          <body>
+            <main>Mirror content</main>
+            <a class="w-webflow-badge" href="https://webflow.com?utm_campaign=brandjs">
+              <img alt="Made in Webflow" src="/assets/hero.jpg">
+            </a>
+          </body>
+        </html>`);
+      return;
+    }
+
     if (pathname === "/unresolved-request-expressions") {
       response.setHeader("content-type", "text/html; charset=utf-8");
       response.end(`<!doctype html><script>
@@ -566,6 +580,26 @@ test("discovers and rewrites first-party dependencies referenced by CSS", async 
       expect.objectContaining({ url: `${fixtureOrigin}/assets/base.css` }),
     ]),
   );
+});
+
+test("removes Webflow branding triggers and static badge markup from captured pages", async () => {
+  const brandingRoot = await mkdtemp(
+    path.join(tmpdir(), "tree-of-life-mirror-branding-"),
+  );
+  const brandingManifest = await acquireMirror({
+    sourceUrl: fixtureOrigin,
+    routes: ["/branding"],
+    outputRoot: brandingRoot,
+  });
+  const html = await readFile(
+    path.join(brandingRoot, "site", "branding", "index.html"),
+    "utf8",
+  );
+
+  expect(brandingManifest.complete).toBe(true);
+  expect(html).toContain("Mirror content");
+  expect(html).not.toMatch(/\bdata-wf-(?:domain|status)\s*=/i);
+  expect(html).not.toMatch(/\bw-webflow-badge\b|made in webflow/i);
 });
 
 test("localizes recognized first-party URL literals in downloaded JavaScript", async () => {
