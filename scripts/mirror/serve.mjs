@@ -53,7 +53,7 @@ function isContained(root, candidate) {
   );
 }
 
-function decodeRequestPath(requestUrl) {
+function normalizeRequestPath(requestUrl) {
   const queryIndex = requestUrl.indexOf("?");
   const rawPath =
     queryIndex === -1 ? requestUrl : requestUrl.slice(0, queryIndex);
@@ -87,11 +87,10 @@ function decodeRequestPath(requestUrl) {
     return null;
   }
 
-  return decoded;
+  return decoded.replace(/\/{2,}/g, "/");
 }
 
-async function resolveFile(root, requestUrl) {
-  const requestPath = decodeRequestPath(requestUrl);
+async function resolveFile(root, requestPath) {
   if (requestPath === null) {
     return null;
   }
@@ -156,7 +155,7 @@ export async function createMirrorServer({
 
   return createServer(async (request, response) => {
     try {
-      const requestPath = decodeRequestPath(request.url ?? "/");
+      const requestPath = normalizeRequestPath(request.url ?? "/");
       const canonicalLocation = CANONICAL_REDIRECTS.get(requestPath);
       if (
         canonicalLocation &&
@@ -196,7 +195,7 @@ export async function createMirrorServer({
         return;
       }
 
-      const file = await resolveFile(resolvedRoot, request.url ?? "/");
+      const file = await resolveFile(resolvedRoot, requestPath);
       if (!file) {
         sendPlain(response, 404, "Not found\n");
         return;

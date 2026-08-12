@@ -122,7 +122,14 @@ async function close(server: Server): Promise<void> {
 
 async function rawRequest(
   requestPath: string,
-): Promise<{ status: number; body: Buffer }> {
+  method = "GET",
+): Promise<{
+  status: number;
+  body: Buffer;
+  location: string | null;
+  contentLength: string | null;
+  allow: string | null;
+}> {
   const url = new URL(mirrorOrigin);
 
   return new Promise((resolve, reject) => {
@@ -131,7 +138,7 @@ async function rawRequest(
         hostname: url.hostname,
         port: url.port,
         path: requestPath,
-        method: "GET",
+        method,
       },
       (response) => {
         const chunks: Buffer[] = [];
@@ -140,6 +147,9 @@ async function rawRequest(
           resolve({
             status: response.statusCode ?? 0,
             body: Buffer.concat(chunks),
+            location: response.headers.location ?? null,
+            contentLength: response.headers["content-length"] ?? null,
+            allow: response.headers.allow ?? null,
           });
         });
       },
@@ -261,6 +271,65 @@ for (const route of [
     }
   });
 }
+
+for (const route of [
+  "/checkout//",
+  "/checkout///index.html",
+  "/checkout/%2findex.html",
+  "/checkout/%252F/index.html",
+  "/request-for-quotation//",
+  "/request-for-quotation///index.html",
+  "/request-for-quotation/%2Findex.html",
+  "/request-for-quotation/%252f/index.html",
+]) {
+  test(`canonicalizes semantic alias ${route} before static resolution`, async () => {
+    for (const method of ["GET", "HEAD"]) {
+      const response = await rawRequest(
+        `${route}?campaign=hostile-alias-review`,
+        method,
+      );
+
+      expect(response.status).toBe(302);
+      expect(response.location).toBe("/request-for-quotation");
+      expect(response.contentLength).toBe("0");
+      expect(response.body.byteLength).toBe(0);
+    }
+  });
+}
+
+for (const route of [
+  "/checkout/%5cindex.html",
+  "/checkout/%255C/index.html",
+  "/request-for-quotation/%5Cindex.html",
+  "/request-for-quotation/%255c/index.html",
+]) {
+  test(`rejects encoded backslash alias ${route}`, async () => {
+    for (const method of ["GET", "HEAD"]) {
+      const response = await rawRequest(route, method);
+
+      expect(response.status).toBe(404);
+      expect(response.location).toBeNull();
+      expect(response.contentLength).toBe("10");
+      expect(response.body.toString("utf8")).toBe(
+        method === "GET" ? "Not found\n" : "",
+      );
+    }
+  });
+}
+
+test("does not redirect write methods on normalized static aliases", async () => {
+  for (const route of [
+    "/checkout//index.html",
+    "/request-for-quotation/%2Findex.html",
+  ]) {
+    const response = await rawRequest(route, "POST");
+
+    expect(response.status).toBe(405);
+    expect(response.location).toBeNull();
+    expect(response.allow).toBe("GET, HEAD");
+    expect(response.body.toString("utf8")).toBe("Method not allowed\n");
+  }
+});
 
 test("method-gates an unconfigured quotation route before reporting unavailable delivery", async () => {
   const unsupported = await fetch(`${mirrorOrigin}/api/quotation`, {
