@@ -118,7 +118,7 @@ must remain uncommitted:
 
 - `RESEND_API_KEY`
 - `QUOTATION_FROM_EMAIL`
-- `QUOTATION_TO_EMAIL` (optional)
+- `QUOTATION_TO_EMAIL` (optional; defaults to `vuurvogel33@gmail.com`)
 
 A sender at `resend.dev` can deliver only to the Resend account owner's address.
 Sending to another address requires a sender on a verified domain. Deterministic

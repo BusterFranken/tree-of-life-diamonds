@@ -298,6 +298,31 @@ for (const route of [
 }
 
 for (const route of [
+  "/Checkout",
+  "/CHECKOUT/",
+  "/cHeCkOuT/InDeX.HtMl",
+  "/ChEcKoUt//%2FInDeX.HtMl",
+  "/Request-For-Quotation",
+  "/REQUEST-FOR-QUOTATION/",
+  "/rEqUeSt-FoR-qUoTaTiOn/InDeX.HtMl",
+  "/ReQuEsT-FoR-QuOtAtIoN/%252F/InDeX.HtMl",
+]) {
+  test(`canonicalizes case-insensitive semantic alias ${route} before static resolution`, async () => {
+    for (const method of ["GET", "HEAD"]) {
+      const response = await rawRequest(
+        `${route}?campaign=case-alias-review`,
+        method,
+      );
+
+      expect(response.status).toBe(302);
+      expect(response.location).toBe("/request-for-quotation");
+      expect(response.contentLength).toBe("0");
+      expect(response.body.byteLength).toBe(0);
+    }
+  });
+}
+
+for (const route of [
   "/checkout/%5cindex.html",
   "/checkout/%255C/index.html",
   "/request-for-quotation/%5Cindex.html",
@@ -321,6 +346,8 @@ test("does not redirect write methods on normalized static aliases", async () =>
   for (const route of [
     "/checkout//index.html",
     "/request-for-quotation/%2Findex.html",
+    "/ChEcKoUt//%2FInDeX.HtMl",
+    "/ReQuEsT-FoR-QuOtAtIoN/%252F/InDeX.HtMl",
   ]) {
     const response = await rawRequest(route, "POST");
 

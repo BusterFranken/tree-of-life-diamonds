@@ -13,6 +13,7 @@ const CANONICAL_REDIRECTS = new Map([
   ["/checkout", "/request-for-quotation"],
   ["/checkout/", "/request-for-quotation"],
   ["/checkout/index.html", "/request-for-quotation"],
+  ["/request-for-quotation", "/request-for-quotation"],
   ["/request-for-quotation/", "/request-for-quotation"],
   ["/request-for-quotation/index.html", "/request-for-quotation"],
 ]);
@@ -90,6 +91,16 @@ function normalizeRequestPath(requestUrl) {
   return decoded.replace(/\/{2,}/g, "/");
 }
 
+function canonicalRedirectFor(requestPath) {
+  if (requestPath === null || requestPath === "/request-for-quotation") {
+    return undefined;
+  }
+  const semanticPath = requestPath.replace(/[A-Z]/g, (letter) =>
+    letter.toLowerCase(),
+  );
+  return CANONICAL_REDIRECTS.get(semanticPath);
+}
+
 async function resolveFile(root, requestPath) {
   if (requestPath === null) {
     return null;
@@ -156,7 +167,7 @@ export async function createMirrorServer({
   return createServer(async (request, response) => {
     try {
       const requestPath = normalizeRequestPath(request.url ?? "/");
-      const canonicalLocation = CANONICAL_REDIRECTS.get(requestPath);
+      const canonicalLocation = canonicalRedirectFor(requestPath);
       if (
         canonicalLocation &&
         (request.method === "GET" || request.method === "HEAD")
@@ -172,7 +183,7 @@ export async function createMirrorServer({
       if (requestPath === "/api/quotation") {
         if (request.method !== "POST") {
           response.setHeader("allow", "POST");
-          sendJson(response, 405, {
+          sendJsonAndCloseRequest(request, response, 405, {
             ok: false,
             code: "method-not-allowed",
           });
@@ -181,7 +192,7 @@ export async function createMirrorServer({
         if (quotationHandler) {
           await quotationHandler(request, response);
         } else {
-          sendJson(response, 503, {
+          sendJsonAndCloseRequest(request, response, 503, {
             ok: false,
             code: "service-unavailable",
           });
@@ -236,6 +247,14 @@ function sendJson(response, statusCode, body) {
   response.end(bytes);
 }
 
+function sendJsonAndCloseRequest(request, response, statusCode, body) {
+  response.setHeader("connection", "close");
+  response.once("finish", () => {
+    if (!request.destroyed) request.destroy();
+  });
+  sendJson(response, statusCode, body);
+}
+
 function parseCliOptions(argv) {
   const options = {
     host: process.env.MIRROR_HOST ?? DEFAULT_HOST,
@@ -274,17 +293,27 @@ function parseCliOptions(argv) {
   return options;
 }
 
+export function createCliQuotationHandler({
+  catalog,
+  environment = process.env,
+  fetchImpl = fetch,
+}) {
+  const apiKey = environment.RESEND_API_KEY;
+  const from = environment.QUOTATION_FROM_EMAIL;
+  const to = environment.QUOTATION_TO_EMAIL ?? "vuurvogel33@gmail.com";
+  const sendEmail =
+    apiKey && from
+      ? createResendSender({ apiKey, from, to, fetchImpl })
+      : undefined;
+  return createQuotationHandler({ catalog, sendEmail });
+}
+
 async function runCli() {
   const options = parseCliOptions(process.argv.slice(2));
   const catalog = await loadLocalCommerceCatalog({
     filePath: path.join(options.root, "local-commerce/catalog.json"),
   });
-  const apiKey = process.env.RESEND_API_KEY;
-  const from = process.env.QUOTATION_FROM_EMAIL;
-  const to = process.env.QUOTATION_TO_EMAIL ?? "vuurvogel33@gmail.com";
-  const sendEmail =
-    apiKey && from ? createResendSender({ apiKey, from, to }) : undefined;
-  const quotationHandler = createQuotationHandler({ catalog, sendEmail });
+  const quotationHandler = createCliQuotationHandler({ catalog });
   const server = await createMirrorServer({
     root: options.root,
     quotationHandler,

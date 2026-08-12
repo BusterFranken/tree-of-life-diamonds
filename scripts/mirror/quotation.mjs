@@ -159,13 +159,19 @@ export function createQuotationHandler({
   return async (request, response) => {
     if (request.method !== "POST") {
       response.setHeader("allow", "POST");
-      sendJson(response, 405, { ok: false, code: "method-not-allowed" });
+      sendJsonAndCloseRequest(request, response, 405, {
+        ok: false,
+        code: "method-not-allowed",
+      });
       return;
     }
 
     const expectedOrigin = requestOrigin(request);
     if (!expectedOrigin || request.headers.origin !== expectedOrigin) {
-      sendJson(response, 403, { ok: false, code: "invalid-origin" });
+      sendJsonAndCloseRequest(request, response, 403, {
+        ok: false,
+        code: "invalid-origin",
+      });
       return;
     }
 
@@ -174,7 +180,7 @@ export function createQuotationHandler({
       typeof contentType !== "string" ||
       contentType.split(";", 1)[0].trim().toLowerCase() !== "application/json"
     ) {
-      sendJson(response, 415, {
+      sendJsonAndCloseRequest(request, response, 415, {
         ok: false,
         code: "unsupported-media-type",
       });

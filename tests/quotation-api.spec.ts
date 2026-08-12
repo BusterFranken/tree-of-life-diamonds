@@ -50,6 +50,11 @@ type ServerModule = {
     root?: string;
     quotationHandler?: (request: unknown, response: unknown) => Promise<void>;
   }) => Promise<Server>;
+  createCliQuotationHandler: (options: {
+    catalog: Catalog;
+    environment: Record<string, string | undefined>;
+    fetchImpl?: typeof fetch;
+  }) => (request: unknown, response: unknown) => Promise<void>;
 };
 
 const mirrorRoot = path.resolve("mirror/site");
@@ -297,6 +302,77 @@ async function postChunkedRateLimitedWithoutEnding(origin: string): Promise<{
           `Host: ${target.host}`,
           `Origin: ${origin}`,
           "Content-Type: application/json",
+          "Transfer-Encoding: chunked",
+          "Connection: keep-alive",
+          "",
+          "1",
+          "{",
+          "",
+        ].join("\r\n"),
+      );
+    });
+    socket.on("data", (chunk: string) => {
+      responseText += chunk;
+    });
+    socket.on("close", () => finish(true));
+    socket.on("error", reject);
+  });
+}
+
+async function requestChunkedRejectedWithoutEnding({
+  origin,
+  method,
+  requestOrigin,
+  contentType,
+}: {
+  origin: string;
+  method: string;
+  requestOrigin: string;
+  contentType: string;
+}): Promise<{
+  status: number;
+  headers: string;
+  body: unknown;
+  closedByServer: boolean;
+}> {
+  const target = new URL("/api/quotation", origin);
+  return new Promise((resolve, reject) => {
+    let responseText = "";
+    let settled = false;
+    const socket = createConnection({
+      host: target.hostname,
+      port: Number(target.port),
+    });
+    const finish = (closedByServer: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      if (!socket.destroyed) socket.destroy();
+      const [head, responseBody] = responseText.split("\r\n\r\n", 2);
+      const status = Number(head?.match(/^HTTP\/1\.1 (\d{3})/)?.[1]);
+      if (!status || !responseBody) {
+        reject(
+          new Error("Early-rejection response was incomplete before close"),
+        );
+        return;
+      }
+      resolve({
+        status,
+        headers: head,
+        body: JSON.parse(responseBody),
+        closedByServer,
+      });
+    };
+    const timeout = setTimeout(() => finish(false), 300);
+
+    socket.setEncoding("utf8");
+    socket.on("connect", () => {
+      socket.write(
+        [
+          `${method} /api/quotation HTTP/1.1`,
+          `Host: ${target.host}`,
+          `Origin: ${requestOrigin}`,
+          `Content-Type: ${contentType}`,
           "Transfer-Encoding: chunked",
           "Connection: keep-alive",
           "",
@@ -704,6 +780,57 @@ test("closes a rate-limited chunked request without waiting for its body to end"
   }
 });
 
+test("closes every pre-body API rejection without waiting for a chunked body to end", async () => {
+  const running = await startQuotationServer();
+  try {
+    for (const requestCase of [
+      {
+        method: "PUT",
+        requestOrigin: running.origin,
+        contentType: "application/json",
+        status: 405,
+        code: "method-not-allowed",
+        allow: "POST",
+      },
+      {
+        method: "POST",
+        requestOrigin: "https://attacker.example",
+        contentType: "application/json",
+        status: 403,
+        code: "invalid-origin",
+        allow: undefined,
+      },
+      {
+        method: "POST",
+        requestOrigin: running.origin,
+        contentType: "text/plain",
+        status: 415,
+        code: "unsupported-media-type",
+        allow: undefined,
+      },
+    ]) {
+      const result = await requestChunkedRejectedWithoutEnding({
+        origin: running.origin,
+        method: requestCase.method,
+        requestOrigin: requestCase.requestOrigin,
+        contentType: requestCase.contentType,
+      });
+      expect(result.status).toBe(requestCase.status);
+      expect(result.headers.toLowerCase()).toContain("connection: close");
+      if (requestCase.allow) {
+        expect(result.headers.toLowerCase()).toContain(
+          `allow: ${requestCase.allow.toLowerCase()}`,
+        );
+      }
+      expect(result.body).toEqual({ ok: false, code: requestCase.code });
+      expect(result.closedByServer).toBe(true);
+    }
+    expect(running.deliveries).toEqual([]);
+  } finally {
+    await close(running.server);
+  }
+});
+
 test("terminates a chunked request that crosses the body cap without ending", async () => {
   const running = await startQuotationServer();
   try {
@@ -748,6 +875,65 @@ test("bounds delivery failure and unavailable configuration responses", async ()
     });
   } finally {
     await close(unavailable.server);
+  }
+});
+
+test("constructs CLI delivery with the documented default recipient and safe missing configuration", async () => {
+  const providerRequests: Array<{ body: string }> = [];
+  const configuredHandler = serverModule.createCliQuotationHandler({
+    catalog,
+    environment: {
+      RESEND_API_KEY: "re_test_key",
+      QUOTATION_FROM_EMAIL: "Tree of Life <quotes@example.com>",
+    },
+    fetchImpl: async (_url, init) => {
+      providerRequests.push({ body: String(init?.body) });
+      return new Response(JSON.stringify({ id: "email-default-recipient" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    },
+  });
+  const configuredServer = await serverModule.createMirrorServer({
+    root: mirrorRoot,
+    quotationHandler: configuredHandler,
+  });
+  const configured = await listen(configuredServer);
+  try {
+    const response = await postJson(configured.origin, validRequest);
+    expect(response.status).toBe(202);
+    expect(providerRequests).toHaveLength(1);
+    expect(JSON.parse(providerRequests[0].body)).toMatchObject({
+      to: ["vuurvogel33@gmail.com"],
+    });
+  } finally {
+    await close(configuredServer);
+  }
+
+  let providerCalled = false;
+  const unavailableHandler = serverModule.createCliQuotationHandler({
+    catalog,
+    environment: {},
+    fetchImpl: async () => {
+      providerCalled = true;
+      throw new Error("Provider must not be called without configuration");
+    },
+  });
+  const unavailableServer = await serverModule.createMirrorServer({
+    root: mirrorRoot,
+    quotationHandler: unavailableHandler,
+  });
+  const unavailable = await listen(unavailableServer);
+  try {
+    const response = await postJson(unavailable.origin, validRequest);
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      ok: false,
+      code: "service-unavailable",
+    });
+    expect(providerCalled).toBe(false);
+  } finally {
+    await close(unavailableServer);
   }
 });
 
