@@ -921,12 +921,54 @@ test("empty quotation state links to the collection and cannot submit", async ({
   await expect(summary).toContainText(
     "Your cart is empty. Choose a diamond or ring before requesting a quotation.",
   );
-  await expect(
-    summary.getByRole("link", { name: "View collection" }),
-  ).toHaveAttribute("href", "/diamonds");
+  const collectionLink = summary.getByRole("link", {
+    name: "View collection",
+  });
+  await expect(collectionLink).toHaveAttribute("href", "/diamonds");
+  await expect(collectionLink).toHaveClass("secundary-button w-button");
+  const collectionLinkAppearance = await collectionLink.evaluate((element) => {
+    const style = getComputedStyle(element);
+    const box = element.getBoundingClientRect();
+    return {
+      backgroundColor: style.backgroundColor,
+      border: style.border,
+      color: style.color,
+      fontFamily: style.fontFamily,
+      fontWeight: style.fontWeight,
+      height: box.height,
+    };
+  });
+  expect(collectionLinkAppearance).toMatchObject({
+    backgroundColor: "rgb(255, 255, 255)",
+    border: "1px solid rgb(18, 23, 25)",
+    color: "rgb(18, 23, 25)",
+    fontFamily: "Lato, sans-serif",
+    fontWeight: "300",
+  });
+  expect(collectionLinkAppearance.height).toBeGreaterThan(50);
+  expect(collectionLinkAppearance.height).toBeLessThan(53);
   await expect(page.locator("#quotation-form")).toBeHidden();
   expect(quotationRequests).toBe(0);
   expect(deliveries).toEqual([]);
+});
+
+test("quotation aliases canonicalize before exposing trusted summary authority", async ({
+  page,
+}) => {
+  // Serving either captured alias directly bypasses adapter initialization and leaves #products writable and named.
+  await seedCart(page);
+  for (const route of [
+    "/request-for-quotation/",
+    "/request-for-quotation/index.html?campaign=mirror-review",
+  ]) {
+    await goto(page, route);
+    await expect(page).toHaveURL(`${origin}/request-for-quotation`);
+    await expect(page.locator("#cart-summary .cart-summary-item")).toHaveCount(
+      2,
+    );
+    await expect(page.locator("#products")).toHaveAttribute("readonly", "");
+    await expect(page.locator("#products")).not.toHaveAttribute("name", /.+/);
+  }
 });
 
 test("reload keeps only cart state and does not deliberately persist personal fields", async ({

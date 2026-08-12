@@ -9,6 +9,13 @@ import { createQuotationHandler, createResendSender } from "./quotation.mjs";
 const DEFAULT_HOST = "127.0.0.1";
 const DEFAULT_PORT = 4173;
 const DEFAULT_ROOT = path.resolve("mirror/site");
+const CANONICAL_REDIRECTS = new Map([
+  ["/checkout", "/request-for-quotation"],
+  ["/checkout/", "/request-for-quotation"],
+  ["/checkout/index.html", "/request-for-quotation"],
+  ["/request-for-quotation/", "/request-for-quotation"],
+  ["/request-for-quotation/index.html", "/request-for-quotation"],
+]);
 
 const MIME_TYPES = new Map([
   [".avif", "image/avif"],
@@ -150,12 +157,13 @@ export async function createMirrorServer({
   return createServer(async (request, response) => {
     try {
       const requestPath = decodeRequestPath(request.url ?? "/");
+      const canonicalLocation = CANONICAL_REDIRECTS.get(requestPath);
       if (
-        requestPath === "/checkout" &&
+        canonicalLocation &&
         (request.method === "GET" || request.method === "HEAD")
       ) {
         response.statusCode = 302;
-        response.setHeader("location", "/request-for-quotation");
+        response.setHeader("location", canonicalLocation);
         response.setHeader("content-length", "0");
         response.setHeader("x-content-type-options", "nosniff");
         response.end();

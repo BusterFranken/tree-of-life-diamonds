@@ -451,7 +451,7 @@
         "Your cart is empty. Choose a diamond or ring before requesting a quotation.";
       var collectionLink = document.createElement("a");
       collectionLink.href = "/diamonds";
-      collectionLink.className = "primary-button w-button";
+      collectionLink.className = "secundary-button w-button";
       collectionLink.textContent = "View collection";
       quotationElements.summary.append(empty, collectionLink);
       quotationElements.form.style.display = "none";

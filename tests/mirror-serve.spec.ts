@@ -223,18 +223,44 @@ test("returns 404 for missing files instead of falling back to a captured page",
   expect(await response.text()).toBe("Not found\n");
 });
 
-test("redirects checkout to the local quotation page without a configured handler", async () => {
-  for (const method of ["GET", "HEAD"]) {
-    const response = await fetch(`${mirrorOrigin}/checkout`, {
-      method,
-      redirect: "manual",
-    });
+for (const route of ["/checkout", "/checkout/", "/checkout/index.html"]) {
+  test(`redirects GET and HEAD ${route} without serving captured checkout bytes`, async () => {
+    for (const suffix of ["", "?campaign=mirror-review"]) {
+      for (const method of ["GET", "HEAD"]) {
+        const response = await fetch(`${mirrorOrigin}${route}${suffix}`, {
+          method,
+          redirect: "manual",
+        });
 
-    expect(response.status).toBe(302);
-    expect(response.headers.get("location")).toBe("/request-for-quotation");
-    expect(await response.arrayBuffer()).toHaveProperty("byteLength", 0);
-  }
-});
+        expect(response.status).toBe(302);
+        expect(response.headers.get("location")).toBe("/request-for-quotation");
+        expect(response.headers.get("content-length")).toBe("0");
+        expect(await response.arrayBuffer()).toHaveProperty("byteLength", 0);
+      }
+    }
+  });
+}
+
+for (const route of [
+  "/request-for-quotation/",
+  "/request-for-quotation/index.html",
+]) {
+  test(`redirects GET and HEAD ${route} to the canonical quotation URL`, async () => {
+    for (const suffix of ["", "?campaign=mirror-review"]) {
+      for (const method of ["GET", "HEAD"]) {
+        const response = await fetch(`${mirrorOrigin}${route}${suffix}`, {
+          method,
+          redirect: "manual",
+        });
+
+        expect(response.status).toBe(302);
+        expect(response.headers.get("location")).toBe("/request-for-quotation");
+        expect(response.headers.get("content-length")).toBe("0");
+        expect(await response.arrayBuffer()).toHaveProperty("byteLength", 0);
+      }
+    }
+  });
+}
 
 test("method-gates an unconfigured quotation route before reporting unavailable delivery", async () => {
   const unsupported = await fetch(`${mirrorOrigin}/api/quotation`, {
