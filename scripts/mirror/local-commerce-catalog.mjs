@@ -165,25 +165,40 @@ function sourceProductsFromCatalog(sourceCatalog) {
 
 function buildProduct(sourceProduct, html, assetsBySourceUrl) {
   const form = currentProductForm(html, sourceProduct.slug);
-  const productId = quotedAttribute(
+  const productId = exactQuotedAttribute(
     form.openingTag,
     "data-commerce-product-id",
+    sourceProduct.slug,
   );
-  const skuId = quotedAttribute(form.openingTag, "data-commerce-sku-id");
+  const skuId = exactQuotedAttribute(
+    form.openingTag,
+    "data-commerce-sku-id",
+    sourceProduct.slug,
+  );
   if (!productId || !skuId) {
     throw new Error(
       `Missing current product or SKU ID for ${sourceProduct.slug}`,
     );
   }
-  const pageContent = html.slice(
-    0,
-    html.indexOf('<div class="collection-list-wrapper-2'),
+  const productMarkup = currentProductMarkup(html, form, sourceProduct.slug);
+  const nameText = uniqueElementTextByClasses(
+    productMarkup,
+    sourceProduct.kind === "diamond"
+      ? ["title-wrapper"]
+      : ["title-wrapper-ring"],
+    sourceProduct.slug,
+    "name",
   );
-  const pageText = decodeHtml(stripTags(pageContent));
-  if (!normalizedIncludes(pageText, sourceProduct.name)) {
+  if (occurrences(nameText, sourceProduct.name) !== 1) {
     throw new Error(`Missing current product name for ${sourceProduct.slug}`);
   }
-  if (!normalizedIncludes(pageText, sourceProduct.priceLabel)) {
+  const priceText = uniqueElementTextByClasses(
+    productMarkup,
+    ["price-text", "product-page"],
+    sourceProduct.slug,
+    "price",
+  );
+  if (occurrences(priceText, sourceProduct.priceLabel) !== 1) {
     throw new Error(`Missing current product price for ${sourceProduct.slug}`);
   }
 
@@ -211,37 +226,62 @@ function buildProduct(sourceProduct, html, assetsBySourceUrl) {
 }
 
 function currentProductForm(html, slug) {
-  const addButtons = [
-    ...html.matchAll(/<[^>]+\bid\s*=\s*(["'])add-diamond\1[^>]*>/gi),
-  ];
-  if (addButtons.length !== 1) {
+  const candidates = [];
+  for (const form of openingTags(html, "form")) {
+    const nodeType = exactQuotedAttribute(form.tag, "data-node-type", slug);
+    if (nodeType !== "commerce-add-to-cart-form") continue;
+    const closingTagOffset = matchingClosingTag(html, form, "form");
+    const contents = html.slice(form.end, closingTagOffset);
+    const addDiamond = openingTags(contents).filter((tag) => {
+      const id = exactQuotedAttribute(tag.tag, "id", slug);
+      return id === "add-diamond";
+    });
+    if (addDiamond.length === 1) {
+      candidates.push({
+        openingTag: form.tag,
+        contents,
+        start: form.start,
+        end: closingTagOffset,
+      });
+    }
+  }
+  if (candidates.length !== 1) {
     throw new Error(
-      `Expected exactly one current add-to-cart button for ${slug}`,
+      `Expected exactly one current add-to-cart form for ${slug}`,
     );
   }
-  const buttonOffset = addButtons[0].index;
-  const beforeButton = html.slice(0, buttonOffset);
-  const formOffset = beforeButton.lastIndexOf("<form");
-  if (formOffset < 0)
-    throw new Error(`Missing current add-to-cart form for ${slug}`);
-  const openingTagEnd = html.indexOf(">", formOffset);
-  const openingTag = html.slice(formOffset, openingTagEnd + 1);
-  if (
-    !/\bdata-node-type\s*=\s*(["'])commerce-add-to-cart-form\1/i.test(
-      openingTag,
-    )
-  ) {
-    throw new Error(
-      `Current add-to-cart button is outside a commerce form for ${slug}`,
-    );
+  const form = candidates[0];
+  // Required attributes are parsed once here so duplicate exact names cannot be
+  // ignored while the product record is constructed.
+  exactQuotedAttribute(form.openingTag, "data-commerce-product-id", slug);
+  exactQuotedAttribute(form.openingTag, "data-commerce-sku-id", slug);
+  return form;
+}
+
+function currentProductMarkup(html, form, slug) {
+  const containers = openingTags(html, "div").filter((tag) => {
+    const classes = exactQuotedAttribute(tag.tag, "class", slug)?.split(/\s+/);
+    if (
+      !classes?.includes("product-layout") ||
+      !classes.includes("product-item")
+    ) {
+      return false;
+    }
+    return tag.end <= form.start;
+  });
+  if (containers.length !== 1) {
+    throw new Error(`Expected one bounded current product markup for ${slug}`);
   }
-  const closingTagOffset = html.indexOf("</form", buttonOffset);
-  if (closingTagOffset < 0)
-    throw new Error(`Unclosed current add-to-cart form for ${slug}`);
-  return {
-    openingTag,
-    contents: html.slice(openingTagEnd + 1, closingTagOffset),
-  };
+  const container = containers[0];
+  const boundaries = openingTags(html, "div").filter((tag) =>
+    exactQuotedAttribute(tag.tag, "class", slug)
+      ?.split(/\s+/)
+      .includes("collection-list-wrapper-2"),
+  );
+  if (boundaries.length !== 1 || boundaries[0].start <= form.end) {
+    throw new Error(`Expected one bounded current product markup for ${slug}`);
+  }
+  return html.slice(container.end, form.start);
 }
 
 function ringSizes(form, slug) {
@@ -315,10 +355,95 @@ function validateCatalog(catalog) {
   }
 }
 
-function quotedAttribute(tag, name) {
-  return tag.match(
-    new RegExp(`\\b${name}\\s*=\\s*(["'])([^"']+)\\1`, "i"),
-  )?.[2];
+function exactQuotedAttribute(tag, name, slug) {
+  const attributes = openingTagAttributes(tag).filter(
+    (attribute) => attribute.name.toLowerCase() === name.toLowerCase(),
+  );
+  if (attributes.length > 1) {
+    throw new Error(`Duplicate ${name} attribute for ${slug}`);
+  }
+  if (attributes.length === 0 || attributes[0].value === undefined)
+    return undefined;
+  if (!attributes[0].quoted) {
+    throw new Error(`Expected quoted ${name} attribute for ${slug}`);
+  }
+  return attributes[0].value;
+}
+
+function openingTags(html, tagName) {
+  const tags = [];
+  const expression = /<([A-Za-z][A-Za-z0-9:-]*)\b[^>]*>/g;
+  for (const match of html.matchAll(expression)) {
+    if (!tagName || match[1].toLowerCase() === tagName.toLowerCase()) {
+      tags.push({
+        tag: match[0],
+        start: match.index,
+        end: match.index + match[0].length,
+      });
+    }
+  }
+  return tags;
+}
+
+function matchingClosingTag(html, openingTag, tagName) {
+  const expression = new RegExp(`<\\/?${tagName}\\b[^>]*>`, "gi");
+  expression.lastIndex = openingTag.end;
+  let depth = 1;
+  let match;
+  while ((match = expression.exec(html))) {
+    if (/^<\//.test(match[0])) depth -= 1;
+    else if (!/\/>$/.test(match[0])) depth += 1;
+    if (depth === 0) return match.index;
+  }
+  throw new Error(`Unclosed ${tagName} element`);
+}
+
+function openingTagAttributes(tag) {
+  const body = tag.replace(/^<[^\s/>]+|\/?\s*>$/g, "");
+  const attributes = [];
+  const expression =
+    /(?:^|\s)([^\s=/>]+)(?:\s*=\s*(?:(["'])(.*?)\2|([^\s>]+)))?/g;
+  for (const match of body.matchAll(expression)) {
+    attributes.push({
+      name: match[1],
+      value: match[3] ?? match[4],
+      quoted: Boolean(match[2]),
+    });
+  }
+  return attributes;
+}
+
+function uniqueElementTextByClasses(markup, requiredClasses, slug, label) {
+  const matches = openingTags(markup, "div").filter((tag) => {
+    const classes = exactQuotedAttribute(tag.tag, "class", slug)?.split(/\s+/);
+    return requiredClasses.every((className) => classes?.includes(className));
+  });
+  if (matches.length !== 1) {
+    throw new Error(
+      `Expected exactly one current product ${label} for ${slug}`,
+    );
+  }
+  const element = matches[0];
+  return decodeHtml(
+    stripTags(
+      markup.slice(element.end, matchingClosingTag(markup, element, "div")),
+    ),
+  );
+}
+
+function occurrences(haystack, needle) {
+  const normalizedHaystack = normalizeText(haystack);
+  const normalizedNeedle = normalizeText(needle);
+  if (!normalizedNeedle) return 0;
+  let count = 0;
+  let offset = 0;
+  while (
+    (offset = normalizedHaystack.indexOf(normalizedNeedle, offset)) !== -1
+  ) {
+    count += 1;
+    offset += normalizedNeedle.length;
+  }
+  return count;
 }
 
 function stripTags(value) {
@@ -332,9 +457,8 @@ function decodeHtml(value) {
     .replace(/&#x27;/gi, "'");
 }
 
-function normalizedIncludes(haystack, needle) {
-  const normalize = (value) => value.replace(/\s+/g, " ").trim();
-  return normalize(haystack).includes(normalize(needle));
+function normalizeText(value) {
+  return value.replace(/\s+/g, " ").trim();
 }
 
 function isPlainObject(value) {

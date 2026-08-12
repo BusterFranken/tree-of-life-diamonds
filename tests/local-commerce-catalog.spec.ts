@@ -81,11 +81,17 @@ const ringForm = `<form data-node-type="commerce-add-to-cart-form" data-commerce
 const hiddenForm = `<form data-node-type="commerce-add-to-cart-form" data-commerce-sku-id="forged-sku" data-commerce-product-id="forged-product"><input type="submit"></form>`;
 
 function buildCatalog() {
+  const currentProduct = (contents: string) =>
+    `<main><div class="product-layout product-item">${contents}</div><div class="collection-list-wrapper-2"></div></main>`;
   return commerce.buildLocalCommerceCatalog({
     sourceCatalog,
     productHtmlBySlug: {
-      K75400046: `<main><h1>1.06 Carat Round Diamond</h1><div class="price-text product-page">€ 8.415,00</div><img src="${diamondImage}">${diamondForm}${hiddenForm}</main>`,
-      "solitair-glad-fijn": `<main><h1>Solitair glad / fijn</h1><div class="price-text product-page">€ 775,00</div><img src="${ringImage}">${ringForm}${hiddenForm}</main>`,
+      K75400046: currentProduct(
+        `<div class="title-wrapper">1.06 Carat Round Diamond</div><div class="price-text product-page">€ 8.415,00</div><img src="${diamondImage}">${diamondForm}${hiddenForm}`,
+      ),
+      "solitair-glad-fijn": currentProduct(
+        `<div class="title-wrapper-ring">Solitair glad / fijn</div><div class="price-text product-page">€ 775,00</div><img src="${ringImage}">${ringForm}${hiddenForm}`,
+      ),
     },
     assetsBySourceUrl: new Map([
       [diamondImage, { localPath: "assets/diamond.png" }],
@@ -126,6 +132,58 @@ test("builds canonical products from the current form, ignoring hidden popup for
       ],
     }),
   ]);
+});
+
+test("rejects prefixed and duplicate current-form attributes instead of trusting lookalikes", () => {
+  const page = (form: string) =>
+    `<main><div class="product-layout product-item"><div class="title-wrapper">1.06 Carat Round Diamond</div><div class="price-text product-page">€ 8.415,00</div>${form}</div><div class="collection-list-wrapper-2"></div></main>`;
+  const buildDiamond = (form: string) =>
+    commerce.buildLocalCommerceCatalog({
+      sourceCatalog: { diamonds: sourceCatalog.diamonds, rings: [] },
+      productHtmlBySlug: { K75400046: page(form) },
+      assetsBySourceUrl: new Map([
+        [diamondImage, { localPath: "assets/diamond.png" }],
+      ]),
+    });
+
+  for (const form of [
+    `<form x-data-node-type="commerce-add-to-cart-form" x-data-commerce-sku-id="forged-sku" x-data-commerce-product-id="forged-product"><input data-id="add-diamond" type="submit"></form>`,
+    `<form x-data-node-type="commerce-add-to-cart-form" x-data-commerce-sku-id="forged-sku" x-data-commerce-product-id="forged-product"><input id="add-diamond" type="submit"></form>`,
+    `<form data-node-type="commerce-add-to-cart-form" data-commerce-sku-id="sku-diamond" data-commerce-product-id="product-diamond"><input id="add-diamond" id="add-diamond" type="submit"></form>`,
+    `<form data-node-type="commerce-add-to-cart-form" data-node-type="commerce-add-to-cart-form" data-commerce-sku-id="sku-diamond" data-commerce-product-id="product-diamond"><input id="add-diamond" type="submit"></form>`,
+    `<form data-node-type="commerce-add-to-cart-form" data-commerce-sku-id="sku-diamond" data-commerce-product-id="product-diamond" data-commerce-product-id="forged-product"><input id="add-diamond" type="submit"></form>`,
+    `<form data-node-type="commerce-add-to-cart-form" data-commerce-sku-id="sku-diamond" data-commerce-sku-id="forged-sku" data-commerce-product-id="product-diamond"><input id="add-diamond" type="submit"></form>`,
+  ]) {
+    expect(() => buildDiamond(form)).toThrow(/current|duplicate/i);
+  }
+});
+
+test("rejects name and price decoys outside the bounded current product markup", () => {
+  expect(() =>
+    commerce.buildLocalCommerceCatalog({
+      sourceCatalog: { diamonds: sourceCatalog.diamonds, rings: [] },
+      productHtmlBySlug: {
+        K75400046: `<main><div class="product-layout product-item">${diamondForm}</div><aside><div class="title-wrapper">1.06 Carat Round Diamond</div><div class="price-text product-page">€ 8.415,00</div></aside><div class="collection-list-wrapper-2"></div></main>`,
+      },
+      assetsBySourceUrl: new Map([
+        [diamondImage, { localPath: "assets/diamond.png" }],
+      ]),
+    }),
+  ).toThrow(/name|price|product markup/i);
+});
+
+test("rejects duplicate main price nodes inside the bounded current product markup", () => {
+  expect(() =>
+    commerce.buildLocalCommerceCatalog({
+      sourceCatalog: { diamonds: sourceCatalog.diamonds, rings: [] },
+      productHtmlBySlug: {
+        K75400046: `<main><div class="product-layout product-item"><div class="title-wrapper">1.06 Carat Round Diamond</div><div class="price-text product-page">€ 8.415,00</div><div class="price-text product-page">€ 8.415,00</div>${diamondForm}</div><div class="collection-list-wrapper-2"></div></main>`,
+      },
+      assetsBySourceUrl: new Map([
+        [diamondImage, { localPath: "assets/diamond.png" }],
+      ]),
+    }),
+  ).toThrow(/price/i);
 });
 
 test("resolves duplicate cart lines from canonical values and ignores forged browser fields", () => {

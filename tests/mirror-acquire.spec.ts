@@ -197,11 +197,14 @@ test.beforeAll(async () => {
     if (pathname === "/product/K75400046") {
       response.setHeader("content-type", "text/html; charset=utf-8");
       response.end(`<!doctype html><main>
-        <h1>1.06 Carat Round Diamond</h1>
+        <div class="product-layout product-item">
+        <div class="title-wrapper">1.06 Carat Round Diamond</div>
         <div class="price-text product-page">€ 8.415,00</div>
         <img src="${CATALOG_DIAMOND_IMAGE}">
         <form data-node-type="commerce-add-to-cart-form" data-commerce-sku-id="fixture-sku-diamond" data-commerce-product-id="fixture-product-diamond"><input id="add-diamond" type="submit"></form>
         <form data-node-type="commerce-add-to-cart-form" data-commerce-sku-id="forged-sku" data-commerce-product-id="forged-product"><input type="submit"></form>
+        </div>
+        <div class="collection-list-wrapper-2"></div>
       </main>`);
       return;
     }
@@ -209,10 +212,13 @@ test.beforeAll(async () => {
     if (pathname === "/product/solitair-glad-fijn") {
       response.setHeader("content-type", "text/html; charset=utf-8");
       response.end(`<!doctype html><main>
-        <h1>Solitair glad / fijn</h1>
+        <div class="product-layout product-item">
+        <div class="title-wrapper-ring">Solitair glad / fijn</div>
         <div class="price-text product-page">€ 775,00</div>
         <img src="${CATALOG_RING_IMAGE}">
         <form data-node-type="commerce-add-to-cart-form" data-commerce-sku-id="fixture-sku-ring" data-commerce-product-id="fixture-product-ring"><select data-node-type="commerce-add-to-cart-option-select"><option value="">Select Size</option>${Array.from({ length: 12 }, (_, index) => `<option value="size-${index + 47}">${index + 47}</option>`).join("")}</select><input id="add-diamond" type="submit"></form>
+        </div>
+        <div class="collection-list-wrapper-2"></div>
       </main>`);
       return;
     }
