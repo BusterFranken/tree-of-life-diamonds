@@ -690,6 +690,52 @@ test("installer is idempotent and leaves raw-text lookalikes byte-for-byte intac
   ).resolves.toBe("window.fixtureLocalCommerce = true;\n");
 });
 
+test("installer preserves marker-like text inside unrelated script attributes", async () => {
+  // Searching the serialized opening tag can mistake quoted attribute text for a real adapter marker and delete the script.
+  const installerRoot = await mkdtemp(
+    path.join(tmpdir(), "tree-of-life-local-commerce-hostile-attribute-"),
+  );
+  const siteRoot = path.join(installerRoot, "site");
+  const clientSourcePath = path.join(installerRoot, "local-commerce.js");
+  const routePath = path.join(siteRoot, "hostile/index.html");
+  const adapter =
+    '<script src="/local-commerce/local-commerce.js" data-local-commerce="true"></script>';
+  const unrelated =
+    '<script src="/unrelated.js" data-note=\'hostile data-local-commerce="true" suffix\'></script>';
+  const ambiguousDuplicate =
+    '<script src="/ambiguous.js" data-local-commerce="true" DATA-LOCAL-COMMERCE="false"></script>';
+  const validCaseInsensitiveMarker =
+    '<script src="/stale-adapter.js" DATA-LOCAL-COMMERCE="TRUE"></script>';
+  const input = `<!doctype html><html><head>${unrelated}${ambiguousDuplicate}${validCaseInsensitiveMarker}</head><body></body></html>`;
+  const expected = input
+    .replace("<head>", `<head>${adapter}`)
+    .replace(validCaseInsensitiveMarker, "");
+  await mkdir(path.dirname(routePath), { recursive: true });
+  await writeFile(routePath, input);
+  await writeFile(clientSourcePath, "window.fixtureLocalCommerce = true;\n");
+
+  const installerUrl = pathToFileURL(
+    path.resolve("scripts/mirror/install-local-commerce.mjs"),
+  ).href;
+  const { installLocalCommerce } = (await import(installerUrl)) as {
+    installLocalCommerce: (options: {
+      siteRoot: string;
+      routes: Array<{ html: string }>;
+      clientSourcePath: string;
+    }) => Promise<void>;
+  };
+  const options = {
+    siteRoot,
+    routes: [{ html: "hostile/index.html" }],
+    clientSourcePath,
+  };
+
+  await installLocalCommerce(options);
+  expect(await readFile(routePath, "utf8")).toBe(expected);
+  await installLocalCommerce(options);
+  expect(await readFile(routePath, "utf8")).toBe(expected);
+});
+
 test("writes a local commerce catalogue only for supplied product routes with local image paths", async () => {
   const catalogueRoot = await mkdtemp(
     path.join(tmpdir(), "tree-of-life-mirror-local-commerce-"),

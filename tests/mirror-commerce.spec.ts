@@ -25,6 +25,8 @@ const SELECTORS = {
 
 let server: Server;
 let origin: string;
+let delegateServer: Server;
+let delegateOrigin: string;
 
 test.beforeAll(async () => {
   const moduleUrl = pathToFileURL(
@@ -46,12 +48,58 @@ test.beforeAll(async () => {
     throw new Error("Mirror fixture server did not expose a TCP port");
   }
   origin = `http://127.0.0.1:${address.port}`;
+
+  delegateServer = (await import("node:http")).createServer(
+    async (request, response) => {
+      const body = await new Promise<string>((resolve) => {
+        const chunks: Buffer[] = [];
+        request.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+        request.on("end", () =>
+          resolve(Buffer.concat(chunks).toString("utf8")),
+        );
+      });
+      response.setHeader("access-control-allow-origin", "*");
+      response.setHeader("access-control-allow-headers", "x-test-request");
+      response.setHeader("access-control-allow-methods", "GET, POST, OPTIONS");
+      if (request.method === "OPTIONS") {
+        response.statusCode = 204;
+        response.end();
+        return;
+      }
+      response.setHeader("content-type", "application/json");
+      response.end(
+        JSON.stringify({
+          body,
+          method: request.method,
+          testHeader: request.headers["x-test-request"] ?? null,
+          url: request.url,
+        }),
+      );
+    },
+  );
+  await new Promise<void>((resolve, reject) => {
+    delegateServer.once("error", reject);
+    delegateServer.listen(0, "127.0.0.1", () => {
+      delegateServer.off("error", reject);
+      resolve();
+    });
+  });
+  const delegateAddress = delegateServer.address();
+  if (!delegateAddress || typeof delegateAddress === "string") {
+    throw new Error("Delegate fixture server did not expose a TCP port");
+  }
+  delegateOrigin = `http://127.0.0.1:${delegateAddress.port}`;
 });
 
 test.afterAll(async () => {
-  await new Promise<void>((resolve, reject) => {
-    server.close((error) => (error ? reject(error) : resolve()));
-  });
+  await Promise.all(
+    [server, delegateServer].map(
+      (fixtureServer) =>
+        new Promise<void>((resolve, reject) => {
+          fixtureServer.close((error) => (error ? reject(error) : resolve()));
+        }),
+    ),
+  );
 });
 
 test.beforeEach(async ({ context, page }) => {
@@ -64,7 +112,9 @@ test.beforeEach(async ({ context, page }) => {
 
 async function abortExternalRequests(context: BrowserContext) {
   await context.route("**/*", async (route) => {
-    if (new URL(route.request().url()).origin === origin) {
+    if (
+      [origin, delegateOrigin].includes(new URL(route.request().url()).origin)
+    ) {
       await route.continue();
     } else {
       await route.abort();
@@ -188,6 +238,35 @@ test("quantity edits clamp to 1–20 and an empty edit restores without deleting
   await expect(line).toContainText("€ 8.415,00");
 });
 
+test("clearing a quantity of five restores the stored canonical quantity on blur", async ({
+  page,
+}) => {
+  // Treating a transient empty field as one silently changes an existing customer quantity.
+  await addDiamond(page);
+  const line = cartLine(page, DIAMOND_NAME);
+  const quantity = line.locator('input[name="quantity"]');
+  await quantity.fill("5");
+  await quantity.blur();
+  await expect
+    .poll(() => page.evaluate(() => window.TreeOfLifeLocalCommerce.readCart()))
+    .toEqual([{ slug: "K75400046", quantity: 5 }]);
+
+  await quantity.fill("");
+  await expect
+    .poll(() => page.evaluate(() => window.TreeOfLifeLocalCommerce.readCart()))
+    .toEqual([{ slug: "K75400046", quantity: 5 }]);
+  await quantity.blur();
+
+  await expect(quantity).toHaveValue("5");
+  await expect(page.locator(SELECTORS.count)).toHaveText("5");
+  await expect(page.locator(".w-commerce-commercecartordervalue")).toHaveText(
+    "€ 42.075,00",
+  );
+  await expect
+    .poll(() => page.evaluate(() => window.TreeOfLifeLocalCommerce.readCart()))
+    .toEqual([{ slug: "K75400046", quantity: 5 }]);
+});
+
 test("remove updates subtotal and count then reveals the captured empty state", async ({
   page,
 }) => {
@@ -306,6 +385,46 @@ test("drawer closes by every captured control, traps focus, and restores the ope
   }
 });
 
+test("open drawer recaptures focus after it escapes outside in either tab direction", async ({
+  page,
+}) => {
+  // A boundary-only Tab trap fails when scripts or assistive tooling move focus outside the open modal.
+  await goto(page, "/");
+  await page.evaluate(() => {
+    const dialog = document.querySelector(
+      '[data-node-type="commerce-cart-container"]',
+    );
+    const outside = Array.from(document.querySelectorAll("a[href]")).find(
+      (candidate) =>
+        !dialog?.contains(candidate) && candidate.getClientRects().length > 0,
+    );
+    if (!outside)
+      throw new Error("No visible outside header link fixture found");
+    outside.setAttribute("data-outside-focus-fixture", "true");
+  });
+  const outside = page.locator('[data-outside-focus-fixture="true"]');
+  await page.locator(SELECTORS.opener).click();
+
+  for (const key of ["Tab", "Shift+Tab"]) {
+    await outside.focus();
+    await page.keyboard.press(key);
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const cartDialog = document.querySelector(
+            '[data-node-type="commerce-cart-container"]',
+          );
+          return Boolean(cartDialog?.contains(document.activeElement));
+        }),
+      )
+      .toBe(true);
+  }
+
+  await page.locator(SELECTORS.close).click();
+  await outside.focus();
+  await expect(outside).toBeFocused();
+});
+
 test("mobile source-shaped drawer remains usable without horizontal overflow", async ({
   page,
 }) => {
@@ -349,6 +468,136 @@ test("local add update and remove emit no Webflow commerce request and expose qu
   await expect(cta).toHaveAttribute("href", "/request-for-quotation");
   await line.locator('[data-wf-cart-action="remove-item"]').click();
   expect(forbidden).toEqual([]);
+});
+
+test("quotation CTA owns its captured click and navigates to the local request route", async ({
+  page,
+}) => {
+  // Merely changing the captured href leaves Webflow's commerce handler free to cancel the native navigation.
+  await addDiamond(page);
+  const quotation = page
+    .locator('a[href="/request-for-quotation"]:visible')
+    .first();
+  await expect(quotation).toBeVisible();
+  await page.evaluate(() => {
+    document.addEventListener("click", (event) => event.preventDefault());
+  });
+  await quotation.click();
+  await expect(page).toHaveURL(`${origin}/request-for-quotation`);
+  await expect(page.locator(SELECTORS.layer)).toBeHidden();
+});
+
+test("CSRF adapter suppresses only the exact same-origin POST and delegates Request variants unchanged", async ({
+  page,
+}) => {
+  // Ignoring search/hash/method/origin suppresses requests beyond the one captured Webflow bootstrap endpoint.
+  await goto(page, "/");
+  const observed: Array<{
+    body: string | null;
+    method: string;
+    testHeader: string | null;
+    url: string;
+  }> = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/.wf_graphql/csrf") {
+      observed.push({
+        body: request.postData(),
+        method: request.method(),
+        testHeader: request.headers()["x-test-request"] ?? null,
+        url: request.url(),
+      });
+    }
+  });
+
+  const results = await page.evaluate(
+    async ({ delegateOrigin: remote, origin: local }) => {
+      const exact = await fetch(
+        new Request(`${local}/.wf_graphql/csrf`, {
+          body: "exact-body",
+          headers: { "x-test-request": "exact" },
+          method: "POST",
+        }),
+      );
+      const query = await fetch(
+        new Request(`${local}/.wf_graphql/csrf?purpose=other`, {
+          body: "query-body",
+          headers: { "x-test-request": "query" },
+          method: "POST",
+        }),
+      );
+      const hash = await fetch(
+        new Request(`${local}/.wf_graphql/csrf#purpose-other`, {
+          body: "hash-body",
+          headers: { "x-test-request": "hash" },
+          method: "POST",
+        }),
+      );
+      const otherMethod = await fetch(
+        new Request(`${local}/.wf_graphql/csrf`, {
+          headers: { "x-test-request": "get" },
+          method: "GET",
+        }),
+      );
+      const otherOrigin = await fetch(
+        new Request(`${remote}/.wf_graphql/csrf`, {
+          body: "remote-body",
+          headers: { "x-test-request": "remote" },
+          method: "POST",
+        }),
+      );
+      return {
+        exact: { body: await exact.json(), status: exact.status },
+        hashStatus: hash.status,
+        methodStatus: otherMethod.status,
+        queryStatus: query.status,
+        remote: await otherOrigin.json(),
+      };
+    },
+    { delegateOrigin, origin },
+  );
+
+  expect(results).toEqual({
+    exact: { body: { token: "local-mirror" }, status: 200 },
+    hashStatus: 405,
+    methodStatus: 404,
+    queryStatus: 405,
+    remote: {
+      body: "remote-body",
+      method: "POST",
+      testHeader: "remote",
+      url: "/.wf_graphql/csrf",
+    },
+  });
+  expect(observed).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        body: "query-body",
+        method: "POST",
+        testHeader: "query",
+        url: `${origin}/.wf_graphql/csrf?purpose=other`,
+      }),
+      expect.objectContaining({
+        body: "hash-body",
+        method: "POST",
+        testHeader: "hash",
+      }),
+      expect.objectContaining({
+        body: null,
+        method: "GET",
+        testHeader: "get",
+        url: `${origin}/.wf_graphql/csrf`,
+      }),
+      expect.objectContaining({
+        body: "remote-body",
+        method: "POST",
+        testHeader: "remote",
+        url: `${delegateOrigin}/.wf_graphql/csrf`,
+      }),
+    ]),
+  );
+  expect(observed).not.toContainEqual(
+    expect.objectContaining({ body: "exact-body", testHeader: "exact" }),
+  );
 });
 
 declare global {

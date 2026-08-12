@@ -41,7 +41,9 @@
     if (
       method === "POST" &&
       requestUrl.origin === window.location.origin &&
-      requestUrl.pathname === "/.wf_graphql/csrf"
+      requestUrl.pathname === "/.wf_graphql/csrf" &&
+      requestUrl.search === "" &&
+      requestUrl.hash === ""
     ) {
       return Promise.resolve(
         new Response(JSON.stringify({ token: "local-mirror" }), {
@@ -93,6 +95,7 @@
   document.addEventListener("change", interceptQuantityChange, true);
   document.addEventListener("blur", interceptQuantityBlur, true);
   document.addEventListener("keydown", interceptKeydown, true);
+  document.addEventListener("focusin", interceptFocusIn, true);
 
   window.TreeOfLifeLocalCommerce = {
     ready: ready,
@@ -114,6 +117,17 @@
         });
         return;
       }
+    }
+
+    var quotation = target.closest('a[href="/request-for-quotation"]');
+    if (quotation && cartElements && cartElements.dialog.contains(quotation)) {
+      stopCapturedEvent(event);
+      closeCart();
+      window.location.href = new URL(
+        "/request-for-quotation",
+        window.location.href,
+      ).href;
+      return;
     }
 
     var remove = target.closest('[data-wf-cart-action="remove-item"]');
@@ -178,7 +192,7 @@
       return;
     }
     event.stopImmediatePropagation();
-    updateQuantity(input, input.value || "1");
+    commitQuantity(input);
     queueCartRender();
   }
 
@@ -192,8 +206,19 @@
       return;
     }
     event.stopImmediatePropagation();
-    updateQuantity(input, input.value || "1");
+    commitQuantity(input);
     queueCartRender();
+  }
+
+  function interceptFocusIn(event) {
+    if (
+      !cartElements ||
+      cartElements.layer.getAttribute("aria-hidden") !== "false" ||
+      cartElements.dialog.contains(event.target)
+    ) {
+      return;
+    }
+    focusFirstCartControl();
   }
 
   function interceptKeydown(event) {
@@ -447,6 +472,19 @@
     updateSummary();
   }
 
+  function commitQuantity(input) {
+    if (input.value !== "") {
+      updateQuantity(input, input.value);
+      return;
+    }
+    var line = cart.find(function matchingKey(candidate) {
+      return (
+        lineKey(candidate.slug, candidate.size) === input.dataset.localCartKey
+      );
+    });
+    if (line) input.value = String(line.quantity);
+  }
+
   function removeLine(key) {
     cart = cart.filter(function keepOtherLines(line) {
       return lineKey(line.slug, line.size) !== key;
@@ -508,6 +546,11 @@
     cartElements.layer.style.display = "block";
     cartElements.layer.setAttribute("aria-hidden", "false");
     document.body.style.overflow = "hidden";
+    focusFirstCartControl();
+  }
+
+  function focusFirstCartControl() {
+    if (!cartElements) return;
     var close = cartElements.dialog.querySelector(SELECTORS.close);
     if (close instanceof HTMLElement) close.focus();
     else cartElements.dialog.focus();

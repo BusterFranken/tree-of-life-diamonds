@@ -63,9 +63,7 @@ function installIntoHtml(html) {
     .filter(
       (token) =>
         token.name === "script" &&
-        /\sdata-local-commerce\s*=\s*(?:"true"|'true'|true)(?=\s|>)/i.test(
-          token.tag,
-        ),
+        hasExactTrueAttribute(token.tag, "data-local-commerce"),
     )
     .map((token) => ({ start: token.start, end: token.elementEnd }));
 
@@ -89,6 +87,56 @@ function installIntoHtml(html) {
     return `${cleaned.slice(0, insertionPoint)}<head>${ADAPTER_TAG}</head>${cleaned.slice(insertionPoint)}`;
   }
   return `${cleaned.slice(0, head.end)}${ADAPTER_TAG}${cleaned.slice(head.end)}`;
+}
+
+function hasExactTrueAttribute(tag, expectedName) {
+  const attributes = parseOpeningTagAttributes(tag);
+  if (!attributes) return false;
+  const matches = attributes.filter(
+    (attribute) => attribute.name.toLowerCase() === expectedName.toLowerCase(),
+  );
+  return matches.length === 1 && matches[0].value?.toLowerCase() === "true";
+}
+
+function parseOpeningTagAttributes(tag) {
+  let cursor = 1;
+  while (cursor < tag.length && /\s/.test(tag[cursor])) cursor += 1;
+  while (cursor < tag.length && !/[\s/>]/.test(tag[cursor])) cursor += 1;
+  const attributes = [];
+
+  while (cursor < tag.length) {
+    while (cursor < tag.length && /\s/.test(tag[cursor])) cursor += 1;
+    if (tag[cursor] === ">") return attributes;
+    if (tag[cursor] === "/" && tag[cursor + 1] === ">") return attributes;
+
+    const nameStart = cursor;
+    while (cursor < tag.length && !/[\s=/>]/.test(tag[cursor])) cursor += 1;
+    if (cursor === nameStart) return null;
+    const name = tag.slice(nameStart, cursor);
+    while (cursor < tag.length && /\s/.test(tag[cursor])) cursor += 1;
+
+    let value = null;
+    if (tag[cursor] === "=") {
+      cursor += 1;
+      while (cursor < tag.length && /\s/.test(tag[cursor])) cursor += 1;
+      const quote = tag[cursor];
+      if (quote === '"' || quote === "'") {
+        cursor += 1;
+        const valueStart = cursor;
+        while (cursor < tag.length && tag[cursor] !== quote) cursor += 1;
+        if (cursor >= tag.length) return null;
+        value = tag.slice(valueStart, cursor);
+        cursor += 1;
+      } else {
+        const valueStart = cursor;
+        while (cursor < tag.length && !/[\s>]/.test(tag[cursor])) cursor += 1;
+        if (cursor === valueStart) return null;
+        value = tag.slice(valueStart, cursor);
+      }
+    }
+    attributes.push({ name, value });
+  }
+  return null;
 }
 
 function scanMarkup(html) {
