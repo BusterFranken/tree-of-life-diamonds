@@ -3,6 +3,9 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { loadLocalCommerceCatalog } from "./local-commerce-catalog.mjs";
+import { createQuotationHandler, createResendSender } from "./quotation.mjs";
+
 const DEFAULT_HOST = "127.0.0.1";
 const DEFAULT_PORT = 4173;
 const DEFAULT_ROOT = path.resolve("mirror/site");
@@ -134,7 +137,10 @@ function sendPlain(response, statusCode, body) {
   response.end(bytes);
 }
 
-export async function createMirrorServer({ root = DEFAULT_ROOT } = {}) {
+export async function createMirrorServer({
+  root = DEFAULT_ROOT,
+  quotationHandler,
+} = {}) {
   const resolvedRoot = await realpath(path.resolve(root));
   const rootStats = await stat(resolvedRoot);
   if (!rootStats.isDirectory()) {
@@ -142,13 +148,38 @@ export async function createMirrorServer({ root = DEFAULT_ROOT } = {}) {
   }
 
   return createServer(async (request, response) => {
-    if (request.method !== "GET" && request.method !== "HEAD") {
-      response.setHeader("allow", "GET, HEAD");
-      sendPlain(response, 405, "Method not allowed\n");
-      return;
-    }
-
     try {
+      const requestPath = decodeRequestPath(request.url ?? "/");
+      if (
+        requestPath === "/checkout" &&
+        (request.method === "GET" || request.method === "HEAD")
+      ) {
+        response.statusCode = 302;
+        response.setHeader("location", "/request-for-quotation");
+        response.setHeader("content-length", "0");
+        response.setHeader("x-content-type-options", "nosniff");
+        response.end();
+        return;
+      }
+
+      if (requestPath === "/api/quotation") {
+        if (quotationHandler) {
+          await quotationHandler(request, response);
+        } else {
+          sendJson(response, 503, {
+            ok: false,
+            code: "service-unavailable",
+          });
+        }
+        return;
+      }
+
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        response.setHeader("allow", "GET, HEAD");
+        sendPlain(response, 405, "Method not allowed\n");
+        return;
+      }
+
       const file = await resolveFile(resolvedRoot, request.url ?? "/");
       if (!file) {
         sendPlain(response, 404, "Not found\n");
@@ -178,6 +209,16 @@ export async function createMirrorServer({ root = DEFAULT_ROOT } = {}) {
       }
     }
   });
+}
+
+function sendJson(response, statusCode, body) {
+  const bytes = Buffer.from(JSON.stringify(body));
+  response.statusCode = statusCode;
+  response.setHeader("content-type", "application/json; charset=utf-8");
+  response.setHeader("content-length", String(bytes.byteLength));
+  response.setHeader("cache-control", "no-store");
+  response.setHeader("x-content-type-options", "nosniff");
+  response.end(bytes);
 }
 
 function parseCliOptions(argv) {
@@ -220,7 +261,19 @@ function parseCliOptions(argv) {
 
 async function runCli() {
   const options = parseCliOptions(process.argv.slice(2));
-  const server = await createMirrorServer({ root: options.root });
+  const catalog = await loadLocalCommerceCatalog({
+    filePath: path.join(options.root, "local-commerce/catalog.json"),
+  });
+  const apiKey = process.env.RESEND_API_KEY;
+  const from = process.env.QUOTATION_FROM_EMAIL;
+  const to = process.env.QUOTATION_TO_EMAIL ?? "vuurvogel33@gmail.com";
+  const sendEmail =
+    apiKey && from ? createResendSender({ apiKey, from, to }) : undefined;
+  const quotationHandler = createQuotationHandler({ catalog, sendEmail });
+  const server = await createMirrorServer({
+    root: options.root,
+    quotationHandler,
+  });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(options.port, options.host, () => {

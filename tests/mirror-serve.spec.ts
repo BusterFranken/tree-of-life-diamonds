@@ -223,6 +223,19 @@ test("returns 404 for missing files instead of falling back to a captured page",
   expect(await response.text()).toBe("Not found\n");
 });
 
+test("redirects checkout to the local quotation page without a configured handler", async () => {
+  for (const method of ["GET", "HEAD"]) {
+    const response = await fetch(`${mirrorOrigin}/checkout`, {
+      method,
+      redirect: "manual",
+    });
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toBe("/request-for-quotation");
+    expect(await response.arrayBuffer()).toHaveProperty("byteLength", 0);
+  }
+});
+
 for (const traversalPath of [
   "/../package.json",
   "/%2e%2e/package.json",
