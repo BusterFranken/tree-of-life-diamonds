@@ -63,6 +63,10 @@ const SHADOWED_FALSE_SINK_URLS = [
 ];
 const IMPORT_SHADOWED_FETCH_URL =
   "https://shadowed.example.test/import-fetch.json";
+const CATALOG_DIAMOND_IMAGE =
+  "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/67921d382d4baab5694651f3_diamond-placeholderV2-p-1600.png";
+const CATALOG_RING_IMAGE =
+  "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fb9/68d294584826f5f0c6925320_r1.1%20%20%20solitair%20slank-0-p-1600.jpg";
 
 type MirrorManifest = {
   complete: boolean;
@@ -83,6 +87,7 @@ type AcquireMirror = (options: {
   routes?: string[];
   outputRoot: string;
   fetchImpl?: typeof fetch;
+  clean?: boolean;
 }) => Promise<MirrorManifest>;
 
 type RouteDiscovery = {
@@ -186,6 +191,35 @@ test.beforeAll(async () => {
       response.end(
         '<!doctype html><link rel="stylesheet" href="/assets/site.css"><main>Second route</main>',
       );
+      return;
+    }
+
+    if (pathname === "/product/K75400046") {
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.end(`<!doctype html><main>
+        <h1>1.06 Carat Round Diamond</h1>
+        <div class="price-text product-page">€ 8.415,00</div>
+        <img src="${CATALOG_DIAMOND_IMAGE}">
+        <form data-node-type="commerce-add-to-cart-form" data-commerce-sku-id="fixture-sku-diamond" data-commerce-product-id="fixture-product-diamond"><input id="add-diamond" type="submit"></form>
+        <form data-node-type="commerce-add-to-cart-form" data-commerce-sku-id="forged-sku" data-commerce-product-id="forged-product"><input type="submit"></form>
+      </main>`);
+      return;
+    }
+
+    if (pathname === "/product/solitair-glad-fijn") {
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.end(`<!doctype html><main>
+        <h1>Solitair glad / fijn</h1>
+        <div class="price-text product-page">€ 775,00</div>
+        <img src="${CATALOG_RING_IMAGE}">
+        <form data-node-type="commerce-add-to-cart-form" data-commerce-sku-id="fixture-sku-ring" data-commerce-product-id="fixture-product-ring"><select data-node-type="commerce-add-to-cart-option-select"><option value="">Select Size</option>${Array.from({ length: 12 }, (_, index) => `<option value="size-${index + 47}">${index + 47}</option>`).join("")}</select><input id="add-diamond" type="submit"></form>
+      </main>`);
+      return;
+    }
+
+    if (pathname === "/product/malformed-catalogue") {
+      response.setHeader("content-type", "text/html; charset=utf-8");
+      response.end("<!doctype html><main>Malformed product page</main>");
       return;
     }
 
@@ -563,6 +597,73 @@ test("rewrites first-party stylesheet, script, and image references to content-a
       expect.objectContaining({ url: `${fixtureOrigin}/assets/hero.jpg` }),
     ]),
   );
+});
+
+test("writes a local commerce catalogue only for supplied product routes with local image paths", async () => {
+  const catalogueRoot = await mkdtemp(
+    path.join(tmpdir(), "tree-of-life-mirror-local-commerce-"),
+  );
+  const catalogueManifest = await acquireMirror({
+    sourceUrl: fixtureOrigin,
+    routes: ["/product/K75400046", "/product/solitair-glad-fijn"],
+    outputRoot: catalogueRoot,
+  });
+  const catalogue = JSON.parse(
+    await readFile(
+      path.join(catalogueRoot, "site/local-commerce/catalog.json"),
+      "utf8",
+    ),
+  ) as { products: Array<{ slug: string; imagePath: string }> };
+
+  expect(catalogueManifest.complete).toBe(true);
+  expect(catalogue.products.map((product) => product.slug)).toEqual([
+    "K75400046",
+    "solitair-glad-fijn",
+  ]);
+  await Promise.all(
+    catalogue.products.map((product) =>
+      access(path.join(catalogueRoot, "site", product.imagePath)),
+    ),
+  );
+});
+
+test("records a local-commerce failure and removes a stale catalogue for malformed product markup", async () => {
+  const malformedRoot = await mkdtemp(
+    path.join(tmpdir(), "tree-of-life-mirror-local-commerce-malformed-"),
+  );
+  const staleCatalogue = path.join(
+    malformedRoot,
+    "site/local-commerce/catalog.json",
+  );
+  await mkdir(path.dirname(staleCatalogue), { recursive: true });
+  await writeFile(staleCatalogue, JSON.stringify({ version: 1, products: [] }));
+  const malformedManifest = await acquireMirror({
+    sourceUrl: fixtureOrigin,
+    routes: ["/product/K75400046"],
+    outputRoot: malformedRoot,
+    clean: false,
+    fetchImpl: async (input, init) => {
+      const url = new URL(input instanceof URL ? input.href : String(input));
+      if (url.pathname === "/product/K75400046") {
+        return new Response(
+          "<!doctype html><main>Malformed product page</main>",
+          {
+            status: 200,
+            headers: { "content-type": "text/html; charset=utf-8" },
+          },
+        );
+      }
+      return fetch(input, init);
+    },
+  });
+
+  expect(malformedManifest.complete).toBe(false);
+  expect(malformedManifest.failures).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ type: "local-commerce" }),
+    ]),
+  );
+  await expect(access(staleCatalogue)).rejects.toThrow();
 });
 
 test("discovers and rewrites first-party dependencies referenced by CSS", async () => {

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { createHash } from "node:crypto";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -10,6 +10,7 @@ import {
   discoverRoutes,
   normalizeRoute,
 } from "./routes.mjs";
+import { buildLocalCommerceCatalog } from "./local-commerce-catalog.mjs";
 
 const WEBFLOW_ASSET_HOSTS = new Set([
   "assets.website-files.com",
@@ -51,6 +52,10 @@ export async function acquireMirror({
   const source = new URL(sourceUrl);
   const siteRoot = path.join(outputRoot, "site");
   const assetsRoot = path.join(siteRoot, "assets");
+  const localCommerceCatalogPath = resolveSitePath(
+    siteRoot,
+    "local-commerce/catalog.json",
+  );
   const manifestPath = path.join(outputRoot, "manifest.json");
   const failures = [];
   const assetFetches = new Map();
@@ -68,6 +73,7 @@ export async function acquireMirror({
       rm(manifestPath, { force: true }),
     ]);
   }
+  await rm(localCommerceCatalogPath, { force: true });
   await mkdir(assetsRoot, { recursive: true });
 
   function isFirstParty(url) {
@@ -323,6 +329,49 @@ export async function acquireMirror({
 
   await Promise.allSettled(assetProcessing.values());
 
+  try {
+    const sourceCatalogPath = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "../../src/data/catalog.json",
+    );
+    const sourceCatalog = JSON.parse(await readFile(sourceCatalogPath, "utf8"));
+    const productHtmlBySlug = Object.fromEntries(
+      await Promise.all(
+        routeEntries
+          .filter((entry) => entry.route.startsWith("/product/"))
+          .map(async (entry) => [
+            decodeURIComponent(entry.route.slice("/product/".length)),
+            // Product HTML has already been rewritten and persisted at this point.
+            await readFile(resolveSitePath(siteRoot, entry.html), "utf8"),
+          ]),
+      ),
+    );
+    const assetsBySourceUrl = new Map(
+      (await Promise.allSettled(assetFetches.values()))
+        .filter((result) => result.status === "fulfilled")
+        .map((result) => result.value)
+        .filter((record) => record?.localPath)
+        .map((record) => [record.url, record]),
+    );
+    const localCommerceCatalog = buildLocalCommerceCatalog({
+      sourceCatalog,
+      productHtmlBySlug,
+      assetsBySourceUrl,
+    });
+    await writeLocalCommerceCatalog(
+      localCommerceCatalogPath,
+      localCommerceCatalog,
+    );
+  } catch (error) {
+    failures.push({
+      type: "local-commerce",
+      route:
+        requestedRoutes.find((route) => route.startsWith("/product/")) ?? "/",
+      url: source.href,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+
   const manifest = {
     version: 1,
     source: source.href,
@@ -342,6 +391,13 @@ export async function acquireMirror({
   await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 
   return manifest;
+}
+
+async function writeLocalCommerceCatalog(filePath, catalog) {
+  await mkdir(path.dirname(filePath), { recursive: true });
+  const temporaryPath = `${filePath}.${process.pid}.tmp`;
+  await writeFile(temporaryPath, `${JSON.stringify(catalog, null, 2)}\n`);
+  await rename(temporaryPath, filePath);
 }
 
 async function rewriteHtml(html, pageUrl, handlers) {
