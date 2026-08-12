@@ -163,6 +163,14 @@ export async function createMirrorServer({
       }
 
       if (requestPath === "/api/quotation") {
+        if (request.method !== "POST") {
+          response.setHeader("allow", "POST");
+          sendJson(response, 405, {
+            ok: false,
+            code: "method-not-allowed",
+          });
+          return;
+        }
         if (quotationHandler) {
           await quotationHandler(request, response);
         } else {

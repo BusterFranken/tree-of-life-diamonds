@@ -236,6 +236,28 @@ test("redirects checkout to the local quotation page without a configured handle
   }
 });
 
+test("method-gates an unconfigured quotation route before reporting unavailable delivery", async () => {
+  const unsupported = await fetch(`${mirrorOrigin}/api/quotation`, {
+    method: "PUT",
+  });
+
+  expect(unsupported.status).toBe(405);
+  expect(unsupported.headers.get("allow")).toBe("POST");
+  expect(await unsupported.json()).toEqual({
+    ok: false,
+    code: "method-not-allowed",
+  });
+
+  const unavailable = await fetch(`${mirrorOrigin}/api/quotation`, {
+    method: "POST",
+  });
+  expect(unavailable.status).toBe(503);
+  expect(await unavailable.json()).toEqual({
+    ok: false,
+    code: "service-unavailable",
+  });
+});
+
 for (const traversalPath of [
   "/../package.json",
   "/%2e%2e/package.json",

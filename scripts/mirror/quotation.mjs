@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { formatEuro, resolveCartLines } from "./local-commerce-catalog.mjs";
 
 const MAX_BODY_BYTES = 32 * 1024;
+const MAX_PROVIDER_RESPONSE_BYTES = 32 * 1024;
 const FIELD_LIMITS = {
   firstName: 120,
   email: 254,
@@ -93,11 +94,18 @@ export function buildQuotationEmail({
   };
 }
 
-export function createResendSender({ apiKey, from, to, fetchImpl = fetch }) {
+export function createResendSender({
+  apiKey,
+  from,
+  to,
+  fetchImpl = fetch,
+  timeoutMs = 10_000,
+}) {
   return async ({ requestId, subject, html, text, replyTo }) => {
-    let response;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      response = await fetchImpl("https://api.resend.com/emails", {
+      const response = await fetchImpl("https://api.resend.com/emails", {
         method: "POST",
         headers: {
           authorization: `Bearer ${apiKey}`,
@@ -113,29 +121,27 @@ export function createResendSender({ apiKey, from, to, fetchImpl = fetch }) {
           text,
           replyTo,
         }),
+        signal: controller.signal,
       });
+      if (!response.ok) {
+        cancelResponseBody(response);
+        throw new Error("Quotation delivery failed");
+      }
+
+      const result = await readBoundedJsonResponse(response, controller.signal);
+      if (
+        !isPlainObject(result) ||
+        typeof result.id !== "string" ||
+        result.id.trim().length === 0
+      ) {
+        throw new Error("Quotation delivery failed");
+      }
+      return { id: result.id };
     } catch {
       throw new Error("Quotation delivery failed");
+    } finally {
+      clearTimeout(timeout);
     }
-
-    if (!response.ok) {
-      throw new Error("Quotation delivery failed");
-    }
-
-    let result;
-    try {
-      result = await response.json();
-    } catch {
-      throw new Error("Quotation delivery failed");
-    }
-    if (
-      !isPlainObject(result) ||
-      typeof result.id !== "string" ||
-      result.id.trim().length === 0
-    ) {
-      throw new Error("Quotation delivery failed");
-    }
-    return { id: result.id };
   };
 }
 
@@ -175,9 +181,21 @@ export function createQuotationHandler({
       return;
     }
 
+    const address = request.socket.remoteAddress ?? "unknown";
+    if (!rateLimiter(address)) {
+      sendJson(response, 429, {
+        ok: false,
+        code: "rate-limit-exceeded",
+      });
+      return;
+    }
+
     const bodyResult = await readBoundedBody(request);
     if (bodyResult.tooLarge) {
-      sendJson(response, 413, { ok: false, code: "payload-too-large" });
+      sendJsonAndCloseRequest(request, response, 413, {
+        ok: false,
+        code: "payload-too-large",
+      });
       return;
     }
 
@@ -194,14 +212,6 @@ export function createQuotationHandler({
       return;
     }
 
-    const address = request.socket.remoteAddress ?? "unknown";
-    if (!rateLimiter(address)) {
-      sendJson(response, 429, {
-        ok: false,
-        code: "rate-limit-exceeded",
-      });
-      return;
-    }
     if (typeof sendEmail !== "function") {
       sendJson(response, 503, {
         ok: false,
@@ -335,9 +345,38 @@ function validateQuotation(input, catalog) {
 }
 
 function isValidEmail(email) {
+  if (
+    email.length > FIELD_LIMITS.email ||
+    /[\x00-\x20\x7f]/.test(email) ||
+    !/^[\x21-\x7e]+$/.test(email)
+  ) {
+    return false;
+  }
+  const parts = email.split("@");
+  if (parts.length !== 2) return false;
+  const [local, domain] = parts;
+  if (
+    local.length < 1 ||
+    local.length > 64 ||
+    !/^[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]+$/.test(local) ||
+    local.startsWith(".") ||
+    local.endsWith(".") ||
+    local.includes("..")
+  ) {
+    return false;
+  }
+
+  const labels = domain.split(".");
   return (
-    email.length <= FIELD_LIMITS.email &&
-    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+    domain.length <= 253 &&
+    labels.length >= 2 &&
+    labels.every(
+      (label) =>
+        label.length >= 1 &&
+        label.length <= 63 &&
+        /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(label),
+    ) &&
+    /^[A-Za-z]{2,63}$/.test(labels.at(-1))
   );
 }
 
@@ -358,6 +397,86 @@ function sendJson(response, statusCode, body) {
   response.setHeader("cache-control", "no-store");
   response.setHeader("x-content-type-options", "nosniff");
   response.end(bytes);
+}
+
+function sendJsonAndCloseRequest(request, response, statusCode, body) {
+  response.setHeader("connection", "close");
+  response.once("finish", () => {
+    if (!request.destroyed) request.destroy();
+  });
+  sendJson(response, statusCode, body);
+}
+
+function cancelResponseBody(response) {
+  try {
+    void response.body?.cancel().catch(() => undefined);
+  } catch {
+    // The transport can already have canceled or errored the body.
+  }
+}
+
+async function readBoundedJsonResponse(response, signal) {
+  const declaredLength = Number(response.headers.get("content-length"));
+  if (
+    Number.isFinite(declaredLength) &&
+    declaredLength > MAX_PROVIDER_RESPONSE_BYTES
+  ) {
+    cancelResponseBody(response);
+    throw new Error("Quotation delivery failed");
+  }
+  if (!response.body) throw new Error("Quotation delivery failed");
+
+  const reader = response.body.getReader();
+  const chunks = [];
+  let byteLength = 0;
+  try {
+    while (true) {
+      const { done, value } = await readChunk(reader, signal);
+      if (done) break;
+      byteLength += value.byteLength;
+      if (byteLength > MAX_PROVIDER_RESPONSE_BYTES) {
+        throw new Error("Quotation delivery failed");
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } catch {
+    cancelReader(reader);
+    throw new Error("Quotation delivery failed");
+  } finally {
+    reader.releaseLock();
+  }
+
+  try {
+    return JSON.parse(Buffer.concat(chunks, byteLength).toString("utf8"));
+  } catch {
+    throw new Error("Quotation delivery failed");
+  }
+}
+
+function cancelReader(reader) {
+  try {
+    void reader.cancel().catch(() => undefined);
+  } catch {
+    // The transport can already have canceled or errored the reader.
+  }
+}
+
+function readChunk(reader, signal) {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    reader.read().then(
+      (result) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(result);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 function isPlainObject(value) {

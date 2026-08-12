@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { request as makeRequest, type Server } from "node:http";
+import { createConnection } from "node:net";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -33,6 +34,7 @@ type QuotationModule = {
     from: string;
     to: string;
     fetchImpl?: typeof fetch;
+    timeoutMs?: number;
   }) => (delivery: Delivery) => Promise<{ id: string }>;
   createQuotationHandler: (options: {
     catalog: Catalog;
@@ -192,6 +194,64 @@ async function postFromAddress(
     );
     outgoing.on("error", reject);
     outgoing.end(body);
+  });
+}
+
+async function postChunkedOverflowWithoutEnding(origin: string): Promise<{
+  status: number;
+  body: unknown;
+  closedByServer: boolean;
+}> {
+  const target = new URL("/api/quotation", origin);
+  return new Promise((resolve, reject) => {
+    let responseText = "";
+    let settled = false;
+    const socket = createConnection({
+      host: target.hostname,
+      port: Number(target.port),
+    });
+    const finish = (closedByServer: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      if (!socket.destroyed) socket.destroy();
+      const [head, responseBody] = responseText.split("\r\n\r\n", 2);
+      const status = Number(head?.match(/^HTTP\/1\.1 (\d{3})/)?.[1]);
+      if (!status || !responseBody) {
+        reject(new Error("Overflow response was incomplete before close"));
+        return;
+      }
+      resolve({
+        status,
+        body: JSON.parse(responseBody),
+        closedByServer,
+      });
+    };
+    const timeout = setTimeout(() => finish(false), 300);
+
+    socket.setEncoding("utf8");
+    socket.on("connect", () => {
+      const chunk = Buffer.alloc(32 * 1024 + 1, "x");
+      socket.write(
+        [
+          "POST /api/quotation HTTP/1.1",
+          `Host: ${target.host}`,
+          `Origin: ${origin}`,
+          "Content-Type: application/json",
+          "Transfer-Encoding: chunked",
+          "Connection: keep-alive",
+          "",
+          chunk.byteLength.toString(16),
+          chunk.toString("ascii"),
+          "",
+        ].join("\r\n"),
+      );
+    });
+    socket.on("data", (chunk: string) => {
+      responseText += chunk;
+    });
+    socket.on("close", () => finish(true));
+    socket.on("error", reject);
   });
 }
 
@@ -373,6 +433,57 @@ test("rejects missing, malformed, oversized, or spam customer input without deli
   }
 });
 
+test("rejects control characters, whitespace, and malformed mailbox syntax while preserving common addresses", async () => {
+  const invalidEmails = [
+    "a\u0000@example.com",
+    "ada\n@example.com",
+    "ada @example.com",
+    ".ada@example.com",
+    "ada.@example.com",
+    "ada..lovelace@example.com",
+    "ada@example",
+    "ada@-example.com",
+    "ada@example-.com",
+    "ada@example..com",
+  ];
+
+  for (const email of invalidEmails) {
+    const running = await startQuotationServer();
+    try {
+      const response = await postJson(running.origin, {
+        ...validRequest,
+        customer: { ...validRequest.customer, email },
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        ok: false,
+        code: "invalid-request",
+      });
+      expect(running.deliveries).toEqual([]);
+    } finally {
+      await close(running.server);
+    }
+  }
+
+  for (const email of [
+    "ada.lovelace+quotes@example.co.uk",
+    "first_last@example-domain.com",
+    "o'hara@example.com",
+  ]) {
+    const running = await startQuotationServer();
+    try {
+      const response = await postJson(running.origin, {
+        ...validRequest,
+        customer: { ...validRequest.customer, email },
+      });
+      expect(response.status).toBe(202);
+      expect(running.deliveries[0].replyTo).toBe(email);
+    } finally {
+      await close(running.server);
+    }
+  }
+});
+
 test("enforces same-origin JSON and bounded parsing before delivery", async () => {
   const running = await startQuotationServer();
   try {
@@ -493,6 +604,44 @@ test("limits each client to five attempts per ten-minute window independently", 
   }
 });
 
+test("counts malformed eligible POST attempts against the client rate limit", async () => {
+  const running = await startQuotationServer({
+    rateLimiter: quotation.createRateLimiter({ limit: 1 }),
+  });
+  try {
+    const malformed = await postJson(running.origin, {});
+    expect(malformed.status).toBe(400);
+    expect(await malformed.json()).toEqual({
+      ok: false,
+      code: "invalid-request",
+    });
+
+    const valid = await postJson(running.origin, validRequest);
+    expect(valid.status).toBe(429);
+    expect(await valid.json()).toEqual({
+      ok: false,
+      code: "rate-limit-exceeded",
+    });
+    expect(running.deliveries).toEqual([]);
+  } finally {
+    await close(running.server);
+  }
+});
+
+test("terminates a chunked request that crosses the body cap without ending", async () => {
+  const running = await startQuotationServer();
+  try {
+    expect(await postChunkedOverflowWithoutEnding(running.origin)).toEqual({
+      status: 413,
+      body: { ok: false, code: "payload-too-large" },
+      closedByServer: true,
+    });
+    expect(running.deliveries).toEqual([]);
+  } finally {
+    await close(running.server);
+  }
+});
+
 test("bounds delivery failure and unavailable configuration responses", async () => {
   const failed = await startQuotationServer({
     sendEmail: async () => {
@@ -551,7 +700,7 @@ test("sends the documented Resend payload and accepts only a nonempty success id
   await expect(sender(delivery)).resolves.toEqual({ id: "email-123" });
   expect(requests).toHaveLength(1);
   expect(requests[0].url).toBe("https://api.resend.com/emails");
-  expect(requests[0].init).toEqual({
+  expect(requests[0].init).toMatchObject({
     method: "POST",
     headers: {
       authorization: "Bearer re_test_key",
@@ -568,6 +717,7 @@ test("sends the documented Resend payload and accepts only a nonempty success id
       replyTo: delivery.replyTo,
     }),
   });
+  expect(requests[0].init?.signal).toBeInstanceOf(AbortSignal);
 
   for (const response of [
     new Response("provider secret", { status: 429 }),
@@ -587,4 +737,156 @@ test("sends the documented Resend payload and accepts only a nonempty success id
       "Quotation delivery failed",
     );
   }
+});
+
+test("aborts a stalled Resend request at the configured timeout", async () => {
+  let receivedSignal: AbortSignal | undefined;
+  const sender = quotation.createResendSender({
+    apiKey: "re_test_key",
+    from: "quotes@example.com",
+    to: "expert@example.com",
+    timeoutMs: 10,
+    fetchImpl: async (_url, init) => {
+      receivedSignal = init?.signal ?? undefined;
+      return new Promise<Response>((resolve, reject) => {
+        receivedSignal?.addEventListener(
+          "abort",
+          () => reject(receivedSignal?.reason),
+          { once: true },
+        );
+        setTimeout(
+          () =>
+            resolve(
+              new Response(JSON.stringify({ id: "late-email" }), {
+                status: 200,
+              }),
+            ),
+          200,
+        );
+      });
+    },
+  });
+  const startedAt = Date.now();
+
+  await expect(
+    sender({
+      requestId: "quote-timeout",
+      subject: "Quotation request quote-timeout",
+      html: "<p>Quotation</p>",
+      text: "Quotation",
+      replyTo: "ada@example.com",
+    }),
+  ).rejects.toThrow("Quotation delivery failed");
+  expect(receivedSignal?.aborted).toBe(true);
+  expect(Date.now() - startedAt).toBeLessThan(150);
+});
+
+test("does not wait for stalled response-body cancellation after timeout", async () => {
+  let canceled = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull() {
+      return new Promise<void>(() => undefined);
+    },
+    cancel() {
+      canceled = true;
+      return new Promise<void>(() => undefined);
+    },
+  });
+  const sender = quotation.createResendSender({
+    apiKey: "re_test_key",
+    from: "quotes@example.com",
+    to: "expert@example.com",
+    timeoutMs: 10,
+    fetchImpl: async () => new Response(body, { status: 200 }),
+  });
+  const startedAt = Date.now();
+
+  await expect(
+    sender({
+      requestId: "quote-stalled-body",
+      subject: "Quotation request quote-stalled-body",
+      html: "<p>Quotation</p>",
+      text: "Quotation",
+      replyTo: "ada@example.com",
+    }),
+  ).rejects.toThrow("Quotation delivery failed");
+  expect(canceled).toBe(true);
+  expect(Date.now() - startedAt).toBeLessThan(150);
+});
+
+test("caps successful Resend response bytes and cancels the unread remainder", async () => {
+  let canceled = false;
+  let pulls = 0;
+  const hugeJson = Buffer.from(
+    JSON.stringify({ id: `email-${"x".repeat(100_000)}` }),
+  );
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      const start = pulls * 16_384;
+      pulls += 1;
+      if (start >= hugeJson.byteLength) {
+        controller.close();
+        return;
+      }
+      controller.enqueue(hugeJson.subarray(start, start + 16_384));
+    },
+    cancel() {
+      canceled = true;
+    },
+  });
+  const sender = quotation.createResendSender({
+    apiKey: "re_test_key",
+    from: "quotes@example.com",
+    to: "expert@example.com",
+    fetchImpl: async () =>
+      new Response(body, {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+  });
+
+  await expect(
+    sender({
+      requestId: "quote-huge-response",
+      subject: "Quotation request quote-huge-response",
+      html: "<p>Quotation</p>",
+      text: "Quotation",
+      replyTo: "ada@example.com",
+    }),
+  ).rejects.toThrow("Quotation delivery failed");
+  expect(canceled).toBe(true);
+  expect(pulls).toBeLessThanOrEqual(4);
+});
+
+test("cancels non-success Resend bodies without exposing provider content", async () => {
+  let canceled = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      controller.enqueue(
+        new TextEncoder().encode("provider leaked re_secret_api_key"),
+      );
+    },
+    async cancel() {
+      canceled = true;
+      throw new Error("provider body cancellation failed");
+    },
+  });
+  const sender = quotation.createResendSender({
+    apiKey: "re_test_key",
+    from: "quotes@example.com",
+    to: "expert@example.com",
+    fetchImpl: async () => new Response(body, { status: 429 }),
+  });
+
+  await expect(
+    sender({
+      requestId: "quote-provider-error",
+      subject: "Quotation request quote-provider-error",
+      html: "<p>Quotation</p>",
+      text: "Quotation",
+      replyTo: "ada@example.com",
+    }),
+  ).rejects.toThrow(/^Quotation delivery failed$/);
+  expect(canceled).toBe(true);
+  await new Promise((resolve) => setTimeout(resolve, 0));
 });
