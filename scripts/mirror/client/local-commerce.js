@@ -796,7 +796,8 @@
       var size = typeof entry.size === "string" ? entry.size : undefined;
       if (product.sizes.length > 0 && !product.sizes.includes(size)) return;
       if (product.sizes.length === 0) size = undefined;
-      var quantity = clampQuantity(entry.quantity);
+      if (!isValidStoredQuantity(entry.quantity)) return;
+      var quantity = entry.quantity;
       var key = lineKey(slug, size);
       var existing = normalized.find(function matchingEntry(line) {
         return lineKey(line.slug, line.size) === key;
@@ -834,6 +835,10 @@
     var quantity = Number.parseInt(String(value), 10);
     if (!Number.isFinite(quantity)) return 1;
     return Math.min(20, Math.max(1, quantity));
+  }
+
+  function isValidStoredQuantity(value) {
+    return Number.isInteger(value) && value >= 1 && value <= 20;
   }
 
   function lineKey(slug, size) {

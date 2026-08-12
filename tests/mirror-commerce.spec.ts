@@ -437,6 +437,83 @@ test("corrupt and forged storage is normalized to canonical catalogue fields", a
   await expect(page.locator(SELECTORS.count)).toHaveText("0");
 });
 
+test("malformed persisted quantities are discarded instead of becoming cart intent", async ({
+  page,
+}) => {
+  // Reusing interactive parse-and-clamp behavior here turns corrupt storage into real line quantities.
+  await goto(page, "/");
+  await page.evaluate((storageKey) => {
+    localStorage.setItem(
+      storageKey,
+      JSON.stringify([
+        { slug: "K75400046", quantity: "not-an-integer" },
+        { slug: "K74600043", quantity: 1.5 },
+        { slug: "K74400046", quantity: "2" },
+        { slug: "K74400010", quantity: null },
+        { slug: "K75100010", quantity: {} },
+        { slug: "K80510047", quantity: 0 },
+        { slug: "K80310600", quantity: 21 },
+        { slug: "K80300609", quantity: -1 },
+      ]),
+    );
+  }, STORAGE_KEY);
+
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.evaluate(async () => window.TreeOfLifeLocalCommerce.ready);
+
+  await expect
+    .poll(() => page.evaluate(() => window.TreeOfLifeLocalCommerce.readCart()))
+    .toEqual([]);
+  await expect(page.locator(SELECTORS.count)).toHaveText("0");
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (storageKey) => localStorage.getItem(storageKey),
+        STORAGE_KEY,
+      ),
+    )
+    .toBe("[]");
+});
+
+test("valid persisted integer quantities remain and duplicate lines combine at the cap", async ({
+  page,
+}) => {
+  // Strict stored-entry validation must preserve valid numeric boundaries and existing duplicate-line semantics.
+  await goto(page, "/");
+  await page.evaluate((storageKey) => {
+    localStorage.setItem(
+      storageKey,
+      JSON.stringify([
+        { slug: "K75400046", quantity: 8 },
+        { slug: "K75400046", quantity: 15 },
+        { slug: "K74600043", quantity: 1 },
+        { slug: "K74400046", quantity: 20 },
+      ]),
+    );
+  }, STORAGE_KEY);
+
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.evaluate(async () => window.TreeOfLifeLocalCommerce.ready);
+
+  const expectedCart = [
+    { slug: "K75400046", quantity: 20 },
+    { slug: "K74600043", quantity: 1 },
+    { slug: "K74400046", quantity: 20 },
+  ];
+  await expect
+    .poll(() => page.evaluate(() => window.TreeOfLifeLocalCommerce.readCart()))
+    .toEqual(expectedCart);
+  await expect(page.locator(SELECTORS.count)).toHaveText("41");
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (storageKey) => localStorage.getItem(storageKey),
+        STORAGE_KEY,
+      ),
+    )
+    .toBe(JSON.stringify(expectedCart));
+});
+
 test("drawer closes by every captured control, traps focus, and restores the opener", async ({
   page,
 }) => {
