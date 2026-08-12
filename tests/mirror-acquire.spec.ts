@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { access, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
@@ -734,6 +735,124 @@ test("installer preserves marker-like text inside unrelated script attributes", 
   expect(await readFile(routePath, "utf8")).toBe(expected);
   await installLocalCommerce(options);
   expect(await readFile(routePath, "utf8")).toBe(expected);
+});
+
+test("installer removes only the executable three-marker quotation script on the canonical route", async () => {
+  // Broad marker deletion would corrupt application data or other raw-text bodies, while route-agnostic deletion would alter unrelated captures.
+  const installerRoot = await mkdtemp(
+    path.join(tmpdir(), "tree-of-life-local-commerce-quotation-script-"),
+  );
+  const siteRoot = path.join(installerRoot, "site");
+  const clientSourcePath = path.join(installerRoot, "local-commerce.js");
+  const quotationPath = path.join(siteRoot, "request-for-quotation/index.html");
+  const unrelatedPath = path.join(siteRoot, "unrelated/index.html");
+  const adapter =
+    '<script src="/local-commerce/local-commerce.js" data-local-commerce="true"></script>';
+  const markerText =
+    "function renderCartItems() {} #quotation-form .selected-products-summary new MutationObserver";
+  const obsolete = `<script>\n${markerText}\n</script>`;
+  const partial =
+    "<script>function renderCartItems() {} new MutationObserver</script>";
+  const applicationData = `<script type="application/json">${JSON.stringify({ markerText })}</script>`;
+  const rawText = `<title>${markerText}</title><style>/* ${markerText} */</style><textarea>${markerText}</textarea>`;
+  const input = `<!doctype html><html><head>${partial}${applicationData}${rawText}</head><body>${obsolete}</body></html>`;
+  const expectedQuotation = input
+    .replace("<head>", `<head>${adapter}`)
+    .replace(obsolete, "");
+  const expectedUnrelated = input.replace("<head>", `<head>${adapter}`);
+  await mkdir(path.dirname(quotationPath), { recursive: true });
+  await mkdir(path.dirname(unrelatedPath), { recursive: true });
+  await writeFile(quotationPath, input);
+  await writeFile(unrelatedPath, input);
+  await writeFile(clientSourcePath, "window.fixtureLocalCommerce = true;\n");
+
+  const installerUrl = pathToFileURL(
+    path.resolve("scripts/mirror/install-local-commerce.mjs"),
+  ).href;
+  const { installLocalCommerce } = (await import(installerUrl)) as {
+    installLocalCommerce: (options: {
+      siteRoot: string;
+      routes: Array<{ route: string; html: string }>;
+      clientSourcePath: string;
+    }) => Promise<void>;
+  };
+  const options = {
+    siteRoot,
+    routes: [
+      {
+        route: "/request-for-quotation",
+        html: "request-for-quotation/index.html",
+      },
+      { route: "/unrelated", html: "unrelated/index.html" },
+    ],
+    clientSourcePath,
+  };
+
+  await installLocalCommerce(options);
+  expect(await readFile(quotationPath, "utf8")).toBe(expectedQuotation);
+  expect(await readFile(unrelatedPath, "utf8")).toBe(expectedUnrelated);
+  await installLocalCommerce(options);
+  expect(await readFile(quotationPath, "utf8")).toBe(expectedQuotation);
+  expect(await readFile(unrelatedPath, "utf8")).toBe(expectedUnrelated);
+});
+
+test("installer CLI refreshes generated routes from an explicit manifest", async () => {
+  // A package command that points at an export-only module would exit successfully without installing the reviewed adapter anywhere.
+  const installerRoot = await mkdtemp(
+    path.join(tmpdir(), "tree-of-life-local-commerce-cli-"),
+  );
+  const siteRoot = path.join(installerRoot, "site");
+  const routePath = path.join(siteRoot, "request-for-quotation/index.html");
+  const manifestPath = path.join(installerRoot, "manifest.json");
+  const clientSourcePath = path.join(installerRoot, "local-commerce.js");
+  await mkdir(path.dirname(routePath), { recursive: true });
+  await writeFile(
+    routePath,
+    "<!doctype html><html><head></head><body>Quotation</body></html>",
+  );
+  await writeFile(
+    manifestPath,
+    JSON.stringify({
+      routes: [
+        {
+          route: "/request-for-quotation",
+          html: "request-for-quotation/index.html",
+        },
+      ],
+    }),
+  );
+  await writeFile(clientSourcePath, "window.cliAdapter = true;\n");
+
+  const child = spawn(
+    process.execPath,
+    [
+      path.resolve("scripts/mirror/install-local-commerce.mjs"),
+      "--root",
+      siteRoot,
+      "--manifest",
+      manifestPath,
+      "--client",
+      clientSourcePath,
+    ],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  let stderr = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk: string) => {
+    stderr += chunk;
+  });
+  const exitCode = await new Promise<number | null>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", resolve);
+  });
+
+  expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: "" });
+  await expect(readFile(routePath, "utf8")).resolves.toContain(
+    'data-local-commerce="true"',
+  );
+  await expect(
+    readFile(path.join(siteRoot, "local-commerce/local-commerce.js"), "utf8"),
+  ).resolves.toBe("window.cliAdapter = true;\n");
 });
 
 test("writes a local commerce catalogue only for supplied product routes with local image paths", async () => {

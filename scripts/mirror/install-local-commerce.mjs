@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 const ADAPTER_TAG =
   '<script src="/local-commerce/local-commerce.js" data-local-commerce="true"></script>';
@@ -24,9 +25,21 @@ export async function installLocalCommerce({
     const htmlPath = routeHtmlPath(route);
     const target = resolveContained(resolvedSiteRoot, htmlPath);
     const html = await readFile(target, "utf8");
-    const installed = installIntoHtml(html);
+    const installed = installIntoHtml(html, {
+      removeObsoleteQuotation: isQuotationRoute(route, htmlPath),
+    });
     if (installed !== html) await writeFile(target, installed);
   }
+}
+
+function isQuotationRoute(route, htmlPath) {
+  if (route && typeof route === "object") {
+    return route.route === "/request-for-quotation";
+  }
+  return (
+    route === "/request-for-quotation" ||
+    htmlPath === "request-for-quotation/index.html"
+  );
 }
 
 function routeHtmlPath(route) {
@@ -58,8 +71,18 @@ function resolveContained(root, relativePath) {
   return target;
 }
 
-function installIntoHtml(html) {
-  const adapterSpans = scanMarkup(html)
+function installIntoHtml(html, { removeObsoleteQuotation = false } = {}) {
+  let cleaned = html;
+  if (removeObsoleteQuotation) {
+    const obsoleteSpans = scanMarkup(cleaned)
+      .filter((token) => isObsoleteQuotationScript(token, cleaned))
+      .map((token) => ({ start: token.start, end: token.elementEnd }));
+    for (const span of obsoleteSpans.reverse()) {
+      cleaned = `${cleaned.slice(0, span.start)}${cleaned.slice(span.end)}`;
+    }
+  }
+
+  const adapterSpans = scanMarkup(cleaned)
     .filter(
       (token) =>
         token.name === "script" &&
@@ -67,7 +90,6 @@ function installIntoHtml(html) {
     )
     .map((token) => ({ start: token.start, end: token.elementEnd }));
 
-  let cleaned = html;
   for (const span of adapterSpans.reverse()) {
     cleaned = `${cleaned.slice(0, span.start)}${cleaned.slice(span.end)}`;
   }
@@ -87,6 +109,39 @@ function installIntoHtml(html) {
     return `${cleaned.slice(0, insertionPoint)}<head>${ADAPTER_TAG}</head>${cleaned.slice(insertionPoint)}`;
   }
   return `${cleaned.slice(0, head.end)}${ADAPTER_TAG}${cleaned.slice(head.end)}`;
+}
+
+function isObsoleteQuotationScript(token, html) {
+  if (
+    token.name !== "script" ||
+    token.closing ||
+    token.elementEnd <= token.end
+  ) {
+    return false;
+  }
+  const attributes = parseOpeningTagAttributes(token.tag);
+  if (!attributes) return false;
+  const attributeMap = new Map(
+    attributes.map((attribute) => [
+      attribute.name.toLowerCase(),
+      attribute.value,
+    ]),
+  );
+  if (attributeMap.has("src")) return false;
+  const type = (attributeMap.get("type") ?? "text/javascript").toLowerCase();
+  if (
+    type !== "text/javascript" &&
+    type !== "application/javascript" &&
+    type !== "module"
+  ) {
+    return false;
+  }
+  const body = html.slice(token.end, token.elementEnd);
+  return [
+    "function renderCartItems()",
+    "#quotation-form .selected-products-summary",
+    "new MutationObserver",
+  ].every((marker) => body.includes(marker));
 }
 
 function hasExactTrueAttribute(tag, expectedName) {
@@ -209,4 +264,51 @@ function findRawTextClose(html, name, fromIndex) {
     cursor = index + needle.length;
   }
   return -1;
+}
+
+function parseCliOptions(argv) {
+  const options = {
+    siteRoot: path.resolve("mirror/site"),
+    manifestPath: path.resolve("mirror/manifest.json"),
+    clientSourcePath: path.resolve("scripts/mirror/client/local-commerce.js"),
+  };
+  const mappings = new Map([
+    ["--root", "siteRoot"],
+    ["--manifest", "manifestPath"],
+    ["--client", "clientSourcePath"],
+  ]);
+  for (let index = 0; index < argv.length; index += 1) {
+    const option = mappings.get(argv[index]);
+    if (!option) throw new Error(`Unknown argument: ${argv[index]}`);
+    const value = argv[index + 1];
+    if (!value) throw new Error(`Missing value for ${argv[index]}`);
+    options[option] = path.resolve(value);
+    index += 1;
+  }
+  return options;
+}
+
+async function runCli() {
+  const { siteRoot, manifestPath, clientSourcePath } = parseCliOptions(
+    process.argv.slice(2),
+  );
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  if (!Array.isArray(manifest.routes)) {
+    throw new Error("Mirror manifest must contain a routes array");
+  }
+  await installLocalCommerce({
+    siteRoot,
+    routes: manifest.routes,
+    clientSourcePath,
+  });
+}
+
+const invokedPath = process.argv[1]
+  ? pathToFileURL(path.resolve(process.argv[1])).href
+  : null;
+if (invokedPath === import.meta.url) {
+  runCli().catch((error) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  });
 }

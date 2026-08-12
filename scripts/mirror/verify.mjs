@@ -73,16 +73,6 @@ function externalDependencyKey(value) {
   return `${url.host}${url.pathname}${url.search}`;
 }
 
-function isUnsupportedWebflowRuntimeRequest(requestUrl, method, origin) {
-  if (method !== "POST" || !isHttpUrl(requestUrl)) return false;
-  const url = new URL(requestUrl);
-  return (
-    url.origin === origin &&
-    url.pathname === "/.wf_graphql/csrf" &&
-    url.search === ""
-  );
-}
-
 function configuredFirstPartyHosts(manifest, additionalHosts) {
   const hosts = new Set(WEBFLOW_ASSET_HOSTS);
   hosts.add(new URL(manifest.source).hostname.toLowerCase());
@@ -187,18 +177,13 @@ async function verifyRoute({
   outputPath,
   quietPeriodMs,
   requestTimeoutMs,
+  routeEntries,
   screenshotDir,
 }) {
   const context = await browser.newContext(CONTEXT_OPTIONS);
   const page = await context.newPage();
   const requests = [];
   const observations = new Map();
-  const declaredExternal = new Set(
-    (entry.externalDependencies ?? [])
-      .map((dependency) => dependency?.url)
-      .filter(isHttpUrl)
-      .map(externalDependencyKey),
-  );
   let activeRequests = 0;
   let lastActivityAt = Date.now();
   const errors = [];
@@ -211,11 +196,6 @@ async function verifyRoute({
     const requestUrl = request.url();
     const local =
       isHttpUrl(requestUrl) && new URL(requestUrl).origin === origin;
-    const unsupportedLocalRuntime = isUnsupportedWebflowRuntimeRequest(
-      requestUrl,
-      request.method(),
-      origin,
-    );
     const firstPartyLeak =
       !local && isFirstPartyUrl(requestUrl, firstPartyHosts);
     const external = !local && isHttpUrl(requestUrl);
@@ -229,9 +209,7 @@ async function verifyRoute({
       resourceType: request.resourceType(),
       frame: request.frame() === page.mainFrame() ? "main" : "child",
       classification: local
-        ? unsupportedLocalRuntime
-          ? "unsupported-local-runtime-endpoint"
-          : "local"
+        ? "local"
         : firstPartyLeak
           ? "first-party-leak"
           : external
@@ -240,10 +218,7 @@ async function verifyRoute({
       status: null,
       failure: null,
       kind: childDocument ? "external-iframe" : undefined,
-      declared:
-        external && !firstPartyLeak
-          ? declaredExternal.has(externalDependencyKey(requestUrl))
-          : undefined,
+      declared: external && !firstPartyLeak ? false : undefined,
     };
     observations.set(request, observation);
     requests.push(observation);
@@ -347,6 +322,22 @@ async function verifyRoute({
     await context.close();
   }
 
+  const finalRoute = response ? new URL(response.url()).pathname : entry.route;
+  const declarationEntry = routeEntries.get(finalRoute) ?? entry;
+  const declaredExternal = new Set(
+    (declarationEntry.externalDependencies ?? [])
+      .map((dependency) => dependency?.url)
+      .filter(isHttpUrl)
+      .map(externalDependencyKey),
+  );
+  for (const request of requests) {
+    if (request.classification === "third-party") {
+      request.declared = declaredExternal.has(
+        externalDependencyKey(request.url),
+      );
+    }
+  }
+
   const firstPartyLeaks = uniqueByUrl(
     requests
       .filter((request) => request.classification === "first-party-leak")
@@ -387,20 +378,7 @@ async function verifyRoute({
         failure,
       })),
   );
-  const unsupportedLocalRuntimeRequests = uniqueByUrl(
-    requests
-      .filter(
-        (request) =>
-          request.classification === "unsupported-local-runtime-endpoint",
-      )
-      .map(({ url, method, resourceType, status, failure }) => ({
-        url,
-        method,
-        resourceType,
-        status,
-        failure,
-      })),
-  );
+  const unsupportedLocalRuntimeRequests = [];
   const unreportedThirdPartyRequests = thirdPartyRequests.filter(
     (request) => !request.declared,
   );
@@ -473,6 +451,9 @@ export async function verifyMirror({
     }
 
     const routes = [];
+    const routeEntries = new Map(
+      manifest.routes.map((entry) => [entry.route, entry]),
+    );
     for (const entry of manifest.routes) {
       routes.push(
         await verifyRoute({
@@ -483,6 +464,7 @@ export async function verifyMirror({
           outputPath: resolvedOutputPath,
           quietPeriodMs,
           requestTimeoutMs,
+          routeEntries,
           screenshotDir: resolvedScreenshotDir,
         }),
       );

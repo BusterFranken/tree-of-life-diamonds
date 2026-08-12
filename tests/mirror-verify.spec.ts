@@ -288,9 +288,10 @@ test("requires an observed third-party iframe request to be declared and reporte
   ]);
 });
 
-test("records the passive Webflow CSRF bootstrap without treating it as a route or asset failure", async ({
+test("fails any exact Webflow CSRF bootstrap that escapes the local adapter", async ({
   browser,
 }) => {
+  // Special-casing this escaped write as an accepted diagnostic would let the installed mirror retain a commerce network dependency.
   const fixture = await createFixture({
     html: `<!doctype html><html><body><script>
       window.fetch("/.wf_graphql/csrf", { method: "POST" }).catch(() => undefined);
@@ -299,9 +300,10 @@ test("records the passive Webflow CSRF bootstrap without treating it as a route 
 
   const report = await runFixture(browser, fixture);
 
-  expect(report.ok).toBe(true);
-  expect(report.summary.unsupportedLocalRuntimeRequests).toBe(1);
-  expect(report.routes[0].unsupportedLocalRuntimeRequests).toEqual([
+  expect(report.ok).toBe(false);
+  expect(report.summary.unsupportedLocalRuntimeRequests).toBe(0);
+  expect(report.routes[0].unsupportedLocalRuntimeRequests).toEqual([]);
+  expect(report.routes[0].badLocalRequests).toEqual([
     expect.objectContaining({
       url: expect.stringMatching(/\/\.wf_graphql\/csrf$/),
       status: 405,
@@ -323,6 +325,52 @@ test("records the passive Webflow CSRF bootstrap without treating it as a route 
       status: 405,
     }),
   ]);
+});
+
+test("audits redirect responses against the final local route declarations", async ({
+  browser,
+}) => {
+  // Using the requested checkout route's dependency list for its quotation redirect creates a false undeclared-third-party failure.
+  const stylesheetUrl =
+    "https://cdn.example.test/quotation-only-stylesheet.css";
+  const fixture = await createFixture({
+    html: "<!doctype html><html><body>Unused checkout fixture</body></html>",
+  });
+  await mkdir(path.join(fixture.root, "request-for-quotation"), {
+    recursive: true,
+  });
+  await writeFile(
+    path.join(fixture.root, "request-for-quotation/index.html"),
+    `<!doctype html><html><head><link rel="stylesheet" href="${stylesheetUrl}"></head><body>Quotation</body></html>`,
+  );
+  const manifest = JSON.parse(await readFile(fixture.manifestPath, "utf8"));
+  manifest.routes = [
+    {
+      route: "/checkout",
+      html: "index.html",
+      assets: [],
+      externalDependencies: [],
+    },
+    {
+      route: "/request-for-quotation",
+      html: "request-for-quotation/index.html",
+      assets: [],
+      externalDependencies: [{ type: "link:href", url: stylesheetUrl }],
+    },
+  ];
+  await writeFile(
+    fixture.manifestPath,
+    `${JSON.stringify(manifest, null, 2)}\n`,
+  );
+
+  const report = await runFixture(browser, fixture);
+  const checkout = report.routes.find((route) => route.route === "/checkout");
+
+  expect(checkout).toMatchObject({ status: 200, ok: true });
+  expect(checkout?.thirdPartyRequests).toEqual([
+    expect.objectContaining({ url: stylesheetUrl, declared: true }),
+  ]);
+  expect(report.summary.unreportedThirdPartyRequests).toBe(0);
 });
 
 test("matches an HTTPS manifest declaration to protocol-relative markup loaded over local HTTP", async ({

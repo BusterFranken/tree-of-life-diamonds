@@ -23,6 +23,8 @@
   var productsBySlug = new Map();
   var cart = [];
   var cartElements = null;
+  var quotationElements = null;
+  var quotationBusy = false;
   var templateMarkup = "";
   var restoreFocusTo = null;
   var pendingRender = 0;
@@ -85,6 +87,7 @@
       cart = normalizeCart(readStoredCart());
       persistCart();
       initializeCartDom();
+      initializeQuotationDom();
       renderCart();
     },
   );
@@ -161,11 +164,24 @@
 
   function interceptSubmit(event) {
     var form = event.target instanceof Element ? event.target : null;
-    if (!form || !form.matches(SELECTORS.addForm)) return;
-    stopCapturedEvent(event);
-    void ready.then(function addSubmittedForm() {
-      addFromForm(form);
-    });
+    if (!form) return;
+    if (form.matches(SELECTORS.addForm)) {
+      stopCapturedEvent(event);
+      void ready.then(function addSubmittedForm() {
+        addFromForm(form);
+      });
+      return;
+    }
+    if (form.matches("#quotation-form")) {
+      stopCapturedEvent(event);
+      if (!form.checkValidity()) {
+        form.reportValidity();
+        return;
+      }
+      void ready.then(function submitReadyQuotation() {
+        submitQuotation(form);
+      });
+    }
   }
 
   function interceptQuantityInput(event) {
@@ -332,6 +348,9 @@
     var list = document.querySelector(SELECTORS.list);
     var empty = document.querySelector(SELECTORS.empty);
     var count = document.querySelector(SELECTORS.count);
+    var error = layer
+      ? layer.querySelector('[data-node-type="commerce-cart-error"]')
+      : null;
     if (!layer || !dialog || !form || !list || !empty || !count) return;
 
     var template = form.querySelector(
@@ -351,6 +370,7 @@
       list: list,
       empty: empty,
       count: count,
+      error: error,
     };
     layer.style.display = "none";
     layer.setAttribute("aria-hidden", "true");
@@ -362,18 +382,205 @@
     normalizeQuotationLinks();
   }
 
+  function initializeQuotationDom() {
+    if (window.location.pathname !== "/request-for-quotation") return;
+    var form = document.querySelector("#quotation-form");
+    var summary = document.querySelector("#cart-summary");
+    if (!form || !summary) return;
+    var wrapper = form.parentElement;
+    var done = wrapper ? wrapper.querySelector(":scope > .w-form-done") : null;
+    var fail = wrapper ? wrapper.querySelector(":scope > .w-form-fail") : null;
+    var submit = form.querySelector('[type="submit"]');
+    var products = form.querySelector("#products");
+    var website = form.querySelector('[name="website"]');
+    if (!website) {
+      website = document.createElement("input");
+      website.type = "text";
+      website.name = "website";
+      website.value = "";
+      website.hidden = true;
+      website.tabIndex = -1;
+      website.autocomplete = "off";
+      website.setAttribute("aria-hidden", "true");
+      form.appendChild(website);
+    }
+    if (products) {
+      products.readOnly = true;
+      products.name = "";
+      products.tabIndex = -1;
+      products.setAttribute("aria-label", "Selected products summary");
+    }
+    if (submit) submit.value = "Request quotation";
+    if (done) done.style.display = "none";
+    if (fail) fail.style.display = "none";
+    quotationElements = {
+      form: form,
+      summary: summary,
+      products: products,
+      website: website,
+      submit: submit,
+      done: done,
+      fail: fail,
+    };
+  }
+
   function renderCart() {
-    if (!cartElements) return;
-    cartElements.list.textContent = "";
-    cart.forEach(function renderLine(line) {
+    if (cartElements) {
+      cartElements.list.textContent = "";
+      cart.forEach(function renderLine(line) {
+        var product = productsBySlug.get(line.slug);
+        if (!product) return;
+        cartElements.list.appendChild(createCartLine(line, product));
+      });
+      cartElements.form.style.display = cart.length > 0 ? "" : "none";
+      cartElements.empty.style.display = cart.length > 0 ? "none" : "";
+      if (cartElements.error) cartElements.error.style.display = "none";
+      updateSummary();
+      normalizeQuotationLinks();
+    }
+    renderQuotation();
+  }
+
+  function renderQuotation() {
+    if (!quotationElements) return;
+    quotationElements.summary.textContent = "";
+    if (cart.length === 0) {
+      var empty = document.createElement("p");
+      empty.className = "text-size-medium";
+      empty.textContent =
+        "Your cart is empty. Choose a diamond or ring before requesting a quotation.";
+      var collectionLink = document.createElement("a");
+      collectionLink.href = "/diamonds";
+      collectionLink.className = "primary-button w-button";
+      collectionLink.textContent = "View collection";
+      quotationElements.summary.append(empty, collectionLink);
+      quotationElements.form.style.display = "none";
+      if (quotationElements.products) quotationElements.products.value = "";
+      return;
+    }
+
+    var accessibleLines = [];
+    var total = 0;
+    cart.forEach(function renderQuotationLine(line) {
       var product = productsBySlug.get(line.slug);
       if (!product) return;
-      cartElements.list.appendChild(createCartLine(line, product));
+      var lineEstimate = product.priceCents * line.quantity;
+      total += lineEstimate;
+      var item = document.createElement("div");
+      item.className = "cart-summary-item";
+      item.style.cssText =
+        "display:flex;align-items:center;gap:1rem;margin-bottom:2rem;";
+      var image = document.createElement("img");
+      image.src = product.imagePath;
+      image.alt = product.name;
+      image.style.cssText = "width:120px;height:auto;border-radius:0px;";
+      var details = document.createElement("div");
+      var name = document.createElement("strong");
+      name.textContent = product.name;
+      details.append(name, document.createElement("br"));
+      if (line.size) {
+        details.append(
+          document.createTextNode(`Ring size: ${line.size}`),
+          document.createElement("br"),
+        );
+      }
+      details.append(
+        document.createTextNode(`Quantity: ${line.quantity}`),
+        document.createElement("br"),
+        document.createTextNode(`Listed unit price: ${product.priceLabel}`),
+        document.createElement("br"),
+        document.createTextNode(`Line estimate: ${formatEuro(lineEstimate)}`),
+      );
+      item.append(image, details);
+      quotationElements.summary.appendChild(item);
+      accessibleLines.push(
+        `${product.name}${line.size ? `, ring size ${line.size}` : ""}; quantity ${line.quantity}; listed unit price ${product.priceLabel}; line estimate ${formatEuro(lineEstimate)}`,
+      );
     });
-    cartElements.form.style.display = cart.length > 0 ? "" : "none";
-    cartElements.empty.style.display = cart.length > 0 ? "none" : "";
-    updateSummary();
-    normalizeQuotationLinks();
+
+    var estimate = document.createElement("p");
+    estimate.className = "text-size-medium";
+    var estimateLabel = document.createElement("strong");
+    estimateLabel.textContent = `Estimated total: ${formatEuro(total)}`;
+    estimate.appendChild(estimateLabel);
+    var disclaimer = document.createElement("p");
+    disclaimer.className = "text-size-medium";
+    disclaimer.textContent =
+      "This is a quotation request, not an order or payment. Final pricing will be confirmed by one of our diamond experts.";
+    quotationElements.summary.append(estimate, disclaimer);
+    quotationElements.form.style.display = "";
+    if (quotationElements.products) {
+      quotationElements.products.value = `${accessibleLines.join("\n")}\nEstimated total: ${formatEuro(total)}`;
+    }
+  }
+
+  async function submitQuotation(form) {
+    if (quotationBusy || !quotationElements || cart.length === 0) return;
+    quotationBusy = true;
+    var submit = quotationElements.submit;
+    var originalLabel = submit ? submit.value : "Request quotation";
+    if (submit) {
+      submit.disabled = true;
+      submit.value = submit.dataset.wait || "Please wait...";
+    }
+    if (quotationElements.fail) quotationElements.fail.style.display = "none";
+
+    try {
+      var response = await nativeFetch("/api/quotation", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          customer: {
+            firstName: form.querySelector("#First-Name").value,
+            email: form.querySelector("#Email").value,
+            phone: form.querySelector("#Phone-number").value,
+            residence: form.querySelector("#Place-of-Residence").value,
+            message: form.querySelector("#Message").value,
+          },
+          lines: readCart(),
+          website: quotationElements.website.value,
+        }),
+      });
+      var result = await response.json();
+      if (response.status !== 202 || !result || result.ok !== true) {
+        throw new Error("Quotation request was not accepted");
+      }
+      clearCart();
+      showQuotationSuccess();
+    } catch {
+      showQuotationFailure();
+      if (submit) {
+        submit.disabled = false;
+        submit.value = originalLabel;
+      }
+    } finally {
+      quotationBusy = false;
+    }
+  }
+
+  function showQuotationSuccess() {
+    if (!quotationElements) return;
+    quotationElements.form.style.display = "none";
+    if (quotationElements.fail) quotationElements.fail.style.display = "none";
+    if (quotationElements.done) {
+      quotationElements.done.textContent =
+        "Thank you for your request. One of our diamond experts will contact you personally shortly to discuss your selection and prepare your quotation.";
+      quotationElements.done.style.display = "block";
+      quotationElements.done.focus();
+    }
+  }
+
+  function showQuotationFailure() {
+    if (!quotationElements) return;
+    quotationElements.form.style.display = "";
+    if (quotationElements.done) quotationElements.done.style.display = "none";
+    if (quotationElements.fail) {
+      quotationElements.fail.textContent =
+        "We could not send your quotation request. Please try again.";
+      quotationElements.fail.style.display = "block";
+      quotationElements.fail.focus();
+    }
   }
 
   function createCartLine(line, product) {
@@ -543,8 +750,9 @@
       opener instanceof HTMLElement
         ? opener
         : document.querySelector(SELECTORS.opener);
-    cartElements.layer.style.display = "block";
+    cartElements.layer.style.display = "flex";
     cartElements.layer.setAttribute("aria-hidden", "false");
+    if (cartElements.error) cartElements.error.style.display = "none";
     document.body.style.overflow = "hidden";
     focusFirstCartControl();
   }

@@ -8,6 +8,12 @@ const DIAMOND_SKU = "68ed7c41368aff93ec8f6178";
 const RING_SKU = "68d294b96bc37441b79d9fee";
 const DIAMOND_NAME = "1.06 Carat Round Diamond";
 const RING_NAME = "Solitair glad / fijn";
+const SUCCESS_CONFIRMATION =
+  "Thank you for your request. One of our diamond experts will contact you personally shortly to discuss your selection and prepare your quotation.";
+const SEEDED_CART = [
+  { slug: "K75400046", quantity: 2 },
+  { slug: "solitair-glad-fijn", quantity: 3, size: "50" },
+];
 const SELECTORS = {
   addForm: 'form[data-node-type="commerce-add-to-cart-form"]',
   addButton: '[data-node-type="commerce-add-to-cart-button"]',
@@ -27,15 +33,57 @@ let server: Server;
 let origin: string;
 let delegateServer: Server;
 let delegateOrigin: string;
+let deliveryMode: "success" | "failure" | "delayed-success" = "success";
+let deliveries: unknown[] = [];
 
 test.beforeAll(async () => {
   const moduleUrl = pathToFileURL(
     path.resolve("scripts/mirror/serve.mjs"),
   ).href;
   const { createMirrorServer } = (await import(moduleUrl)) as {
-    createMirrorServer: (options: { root: string }) => Promise<Server>;
+    createMirrorServer: (options: {
+      root: string;
+      quotationHandler: (request: unknown, response: unknown) => Promise<void>;
+    }) => Promise<Server>;
   };
-  server = await createMirrorServer({ root: path.resolve("mirror/site") });
+  const [{ createQuotationHandler }, catalog] = await Promise.all([
+    import(
+      pathToFileURL(path.resolve("scripts/mirror/quotation.mjs")).href
+    ) as Promise<{
+      createQuotationHandler: (options: {
+        catalog: unknown;
+        sendEmail: (delivery: unknown) => Promise<{ id: string }>;
+        rateLimiter: () => boolean;
+        now: () => number;
+        createRequestId: () => string;
+      }) => (request: unknown, response: unknown) => Promise<void>;
+    }>,
+    import("node:fs/promises").then(async ({ readFile }) =>
+      JSON.parse(
+        await readFile("mirror/site/local-commerce/catalog.json", "utf8"),
+      ),
+    ),
+  ]);
+  const quotationHandler = createQuotationHandler({
+    catalog,
+    sendEmail: async (delivery) => {
+      deliveries.push(delivery);
+      if (deliveryMode === "delayed-success") {
+        await new Promise((resolve) => setTimeout(resolve, 75));
+      }
+      if (deliveryMode === "failure") {
+        throw new Error("Deterministic delivery failure");
+      }
+      return { id: "deterministic-delivery-id" };
+    },
+    rateLimiter: () => true,
+    now: () => Date.UTC(2026, 7, 12, 10, 0, 0),
+    createRequestId: () => "deterministic-request-id",
+  });
+  server = await createMirrorServer({
+    root: path.resolve("mirror/site"),
+    quotationHandler,
+  });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
@@ -103,6 +151,8 @@ test.afterAll(async () => {
 });
 
 test.beforeEach(async ({ context, page }) => {
+  deliveryMode = "success";
+  deliveries = [];
   await abortExternalRequests(context);
   await page.goto(origin, { waitUntil: "domcontentloaded" });
   await page.evaluate((storageKey) => {
@@ -145,6 +195,34 @@ async function addRing(page: Page, size: string) {
   const form = trustedForm(page, RING_SKU);
   await form.locator(SELECTORS.option).selectOption({ label: size });
   await form.locator(SELECTORS.addButton).click();
+}
+
+async function seedCart(page: Page) {
+  await page.evaluate(
+    ({ storageKey, lines }) => {
+      localStorage.setItem(storageKey, JSON.stringify(lines));
+    },
+    { storageKey: STORAGE_KEY, lines: SEEDED_CART },
+  );
+}
+
+async function gotoPopulatedQuotation(page: Page) {
+  await seedCart(page);
+  await goto(page, "/request-for-quotation");
+}
+
+async function fillQuotationForm(page: Page) {
+  await page.locator("#First-Name").fill("Ada");
+  await page.locator("#Email").fill("ada@example.com");
+  await page.locator("#Phone-number").fill("+31 6 12345678");
+  await page.locator("#Place-of-Residence").fill("Amsterdam");
+  await page.locator("#Message").fill("Please call in the afternoon.");
+}
+
+function quotationState(page: Page, selector: ".w-form-done" | ".w-form-fail") {
+  return page
+    .locator(".w-form", { has: page.locator("#quotation-form") })
+    .locator(`:scope > ${selector}`);
 }
 
 function cartLine(page: Page, name: string) {
@@ -385,6 +463,48 @@ test("drawer closes by every captured control, traps focus, and restores the ope
   }
 });
 
+test("drawer opens as the captured right sidebar", async ({ page }) => {
+  // Setting the overlay to block discards the captured flex container's flex-end alignment.
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await goto(page, "/");
+  const layer = page.locator(SELECTORS.layer);
+  const dialog = page.locator(SELECTORS.dialog);
+
+  await page.locator(SELECTORS.opener).click();
+  await expect(layer).toHaveCSS("display", "flex");
+  await expect
+    .poll(() => dialog.boundingBox())
+    .toMatchObject({
+      x: 960,
+      width: 480,
+    });
+
+  await page.locator(SELECTORS.close).click();
+  await addDiamond(page);
+  await expect
+    .poll(() => dialog.boundingBox())
+    .toMatchObject({
+      x: 960,
+      width: 480,
+    });
+});
+
+test("normal empty and populated local cart states hide captured commerce errors", async ({
+  page,
+}) => {
+  // The captured error node is an exceptional state and must not become visible after Webflow initializes around normal local cart rendering.
+  await goto(page, "/");
+  const error = page
+    .locator(SELECTORS.layer)
+    .locator('[data-node-type="commerce-cart-error"]');
+
+  await page.locator(SELECTORS.opener).click();
+  await expect(error).toBeHidden();
+  await page.locator(SELECTORS.close).click();
+  await addDiamond(page);
+  await expect(error).toBeHidden();
+});
+
 test("open drawer recaptures focus after it escapes outside in either tab direction", async ({
   page,
 }) => {
@@ -598,6 +718,265 @@ test("CSRF adapter suppresses only the exact same-origin POST and delegates Requ
   expect(observed).not.toContainEqual(
     expect.objectContaining({ body: "exact-body", testHeader: "exact" }),
   );
+});
+
+test("quotation summary resolves canonical lines and estimates from the trusted catalogue", async ({
+  page,
+}) => {
+  // Reading the captured cart DOM or stored presentation fields would admit forged names and prices and omit reliable line estimates.
+  await page.evaluate((storageKey) => {
+    localStorage.setItem(
+      storageKey,
+      JSON.stringify([
+        {
+          slug: "K75400046",
+          quantity: 2,
+          name: "Forged diamond",
+          priceLabel: "€ 0,01",
+        },
+        {
+          slug: "solitair-glad-fijn",
+          quantity: 3,
+          size: "50",
+          name: "Forged ring",
+          priceLabel: "€ 0,01",
+        },
+      ]),
+    );
+  }, STORAGE_KEY);
+  await goto(page, "/request-for-quotation");
+
+  const summary = page.locator("#cart-summary");
+  const diamond = summary.locator(".cart-summary-item", {
+    hasText: DIAMOND_NAME,
+  });
+  const ring = summary.locator(".cart-summary-item", { hasText: RING_NAME });
+  await expect(summary.locator(".cart-summary-item")).toHaveCount(2);
+  await expect(diamond).toContainText("Quantity: 2");
+  await expect(diamond).toContainText("Listed unit price: € 8.415,00");
+  await expect(diamond).toContainText("Line estimate: € 16.830,00");
+  await expect(ring).toContainText("Ring size: 50");
+  await expect(ring).toContainText("Quantity: 3");
+  await expect(ring).toContainText("Listed unit price: € 775,00");
+  await expect(ring).toContainText("Line estimate: € 2.325,00");
+  await expect(summary).toContainText("Estimated total: € 19.155,00");
+  await expect(summary).not.toContainText("Forged");
+  await expect(page.locator("main")).toContainText(
+    "This is a quotation request, not an order or payment. Final pricing will be confirmed by one of our diamond experts.",
+  );
+});
+
+test("quotation form exposes only the approved contact fields and a non-authoritative cart summary", async ({
+  page,
+}) => {
+  // Retaining checkout fields or letting the legacy products textarea authorize line data would violate the quotation-only trust boundary.
+  await gotoPopulatedQuotation(page);
+  const form = page.locator("#quotation-form");
+  for (const selector of [
+    "#First-Name",
+    "#Email",
+    "#Phone-number",
+    "#Place-of-Residence",
+  ]) {
+    await expect(form.locator(selector)).toHaveAttribute("required", "");
+  }
+  await expect(form.locator("#Message")).not.toHaveAttribute("required", "");
+  await expect(form.locator('[name="website"]')).toBeHidden();
+  await expect(form.locator('[name="website"]')).toHaveValue("");
+  const products = form.locator("#products");
+  await expect(products).toHaveJSProperty("readOnly", true);
+  await expect(products).toHaveAttribute("tabindex", "-1");
+  await expect(products).toHaveAttribute("name", "");
+  await expect(products).toHaveValue(/1\.06 Carat Round Diamond/);
+  const focusableNames = await form
+    .locator(
+      'input:not([type="hidden"]), textarea, select, button, [tabindex]:not([tabindex="-1"])',
+    )
+    .evaluateAll((elements) =>
+      elements
+        .filter((element) => (element as HTMLElement).tabIndex >= 0)
+        .map((element) => element.getAttribute("name") ?? ""),
+    );
+  expect(focusableNames).not.toEqual(
+    expect.arrayContaining([
+      expect.stringMatching(/card|payment|shipping|address/i),
+    ]),
+  );
+  await expect(
+    form.locator(
+      '[name*="card" i], [name*="payment" i], [name*="shipping" i], [name*="address" i]',
+    ),
+  ).toHaveCount(0);
+  await expect(form.locator('[type="submit"]')).toHaveValue(
+    "Request quotation",
+  );
+});
+
+test("successful quotation posts canonical cart once and clears it only after accepted delivery", async ({
+  page,
+}) => {
+  // Trusting the legacy textarea, allowing duplicate busy submits, or clearing before a confirmed 202 loses or forges customer intent.
+  deliveryMode = "delayed-success";
+  const requests: Array<{ method: string; origin: string; payload: unknown }> =
+    [];
+  page.on("request", (request) => {
+    if (request.url() === `${origin}/api/quotation`) {
+      requests.push({
+        method: request.method(),
+        origin: new URL(request.url()).origin,
+        payload: request.postDataJSON(),
+      });
+    }
+  });
+  await gotoPopulatedQuotation(page);
+  await fillQuotationForm(page);
+  await page.locator("#products").evaluate((element) => {
+    (element as HTMLTextAreaElement).value =
+      "FORGED PRODUCT | Qty: 20 | Price: € 0,01";
+  });
+
+  await page.locator('#quotation-form [type="submit"]').evaluate((element) => {
+    (element as HTMLInputElement).click();
+    (element as HTMLInputElement).click();
+  });
+
+  await expect(page.locator("#quotation-form")).toBeHidden();
+  await expect(quotationState(page, ".w-form-done")).toBeVisible();
+  await expect(quotationState(page, ".w-form-done")).toHaveText(
+    SUCCESS_CONFIRMATION,
+  );
+  expect(requests).toEqual([
+    {
+      method: "POST",
+      origin,
+      payload: {
+        customer: {
+          firstName: "Ada",
+          email: "ada@example.com",
+          phone: "+31 6 12345678",
+          residence: "Amsterdam",
+          message: "Please call in the afternoon.",
+        },
+        lines: SEEDED_CART,
+        website: "",
+      },
+    },
+  ]);
+  expect(deliveries).toHaveLength(1);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (storageKey) => localStorage.getItem(storageKey),
+        STORAGE_KEY,
+      ),
+    )
+    .toBeNull();
+  await expect(page.locator(SELECTORS.count)).toHaveText("0");
+});
+
+test("delivery failure preserves the cart and every entered field for retry", async ({
+  page,
+}) => {
+  // Treating non-202 delivery as success would discard the only local copy of both the selection and the customer's work.
+  deliveryMode = "failure";
+  await gotoPopulatedQuotation(page);
+  await fillQuotationForm(page);
+  await page.locator('#quotation-form [type="submit"]').click();
+
+  await expect(page.locator("#quotation-form")).toBeVisible();
+  await expect(quotationState(page, ".w-form-done")).toBeHidden();
+  await expect(quotationState(page, ".w-form-fail")).toBeVisible();
+  await expect(quotationState(page, ".w-form-fail")).toContainText(
+    "We could not send your quotation request. Please try again.",
+  );
+  await expect(page.locator('#quotation-form [type="submit"]')).toBeEnabled();
+  await expect(page.locator("#First-Name")).toHaveValue("Ada");
+  await expect(page.locator("#Email")).toHaveValue("ada@example.com");
+  await expect(page.locator("#Phone-number")).toHaveValue("+31 6 12345678");
+  await expect(page.locator("#Place-of-Residence")).toHaveValue("Amsterdam");
+  await expect(page.locator("#Message")).toHaveValue(
+    "Please call in the afternoon.",
+  );
+  await expect
+    .poll(() =>
+      page.evaluate(
+        (storageKey) => localStorage.getItem(storageKey),
+        STORAGE_KEY,
+      ),
+    )
+    .toBe(JSON.stringify(SEEDED_CART));
+});
+
+test("empty quotation state links to the collection and cannot submit", async ({
+  page,
+}) => {
+  // Leaving an active form with no trusted lines creates a doomed API request and a misleading order-like dead end.
+  let quotationRequests = 0;
+  page.on("request", (request) => {
+    if (request.url() === `${origin}/api/quotation`) quotationRequests += 1;
+  });
+  await goto(page, "/request-for-quotation");
+
+  const summary = page.locator("#cart-summary");
+  await expect(summary).toContainText(
+    "Your cart is empty. Choose a diamond or ring before requesting a quotation.",
+  );
+  await expect(
+    summary.getByRole("link", { name: "View collection" }),
+  ).toHaveAttribute("href", "/diamonds");
+  await expect(page.locator("#quotation-form")).toBeHidden();
+  expect(quotationRequests).toBe(0);
+  expect(deliveries).toEqual([]);
+});
+
+test("reload keeps only cart state and does not deliberately persist personal fields", async ({
+  page,
+}) => {
+  // Persisting contact details alongside the cart would retain personal data beyond the customer's deliberate form session.
+  await gotoPopulatedQuotation(page);
+  await fillQuotationForm(page);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.evaluate(async () => window.TreeOfLifeLocalCommerce.ready);
+
+  await expect(page.locator("#cart-summary .cart-summary-item")).toHaveCount(2);
+  for (const selector of [
+    "#First-Name",
+    "#Email",
+    "#Phone-number",
+    "#Place-of-Residence",
+    "#Message",
+  ]) {
+    await expect(page.locator(selector)).toHaveValue("");
+  }
+  await expect
+    .poll(() => page.evaluate(() => window.TreeOfLifeLocalCommerce.readCart()))
+    .toEqual(SEEDED_CART);
+});
+
+test("quotation summary remains source-shaped without horizontal overflow at target viewports", async ({
+  page,
+}) => {
+  // Injected summary markup must not break the captured two-column and stacked responsive layouts.
+  await seedCart(page);
+  for (const viewport of [
+    { width: 1440, height: 1000 },
+    { width: 768, height: 1024 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await goto(page, "/request-for-quotation");
+    await expect(page.locator("#cart-summary")).toHaveClass(/cart-summary/);
+    await expect(page.locator("#quotation-form")).toHaveClass(/\bform\b/);
+    await expect(page.locator('#quotation-form [type="submit"]')).toHaveClass(
+      /submit-button.*w-button/,
+    );
+    await expect(
+      page.locator("#cart-summary .cart-summary-item").first(),
+    ).toBeInViewport();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(viewport.width);
+  }
 });
 
 declare global {

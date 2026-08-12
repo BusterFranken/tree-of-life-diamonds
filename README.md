@@ -27,7 +27,9 @@ npm start
 - `npm run typecheck` — strict TypeScript check
 - `npm test` — focused catalog unit tests
 - `npm run test:e2e` — Playwright route, responsive, interaction, commerce, and form tests
+- `npm run test:mirror-commerce` — deterministic mirror cart and quotation tests; these never send live email
 - `npm run mirror:acquire` — capture the authorized published Webflow routes and first-party assets into `mirror/`
+- `npm run mirror:install-commerce` — refresh the reviewed local-commerce adapter in the captured mirror
 - `npm run mirror:serve` — serve the captured Webflow mirror at `http://127.0.0.1:4173`
 - `npm run mirror:verify` — audit every captured route in Chromium and write `mirror/verification.json`
 - `npm run audit:source` — re-capture the authorized public source audit
@@ -63,10 +65,10 @@ submits forms or commerce actions. It exits nonzero for a bad route or local ass
 any request to the source or a Webflow-owned host, or a third-party request not declared
 for that route in `mirror/manifest.json`. Actual third-party requests—including
 deliberately external iframes—remain separate from first-party leaks in the committed
-`mirror/verification.json`. The passive Webflow commerce bootstrap request to
-`POST /.wf_graphql/csrf` is recorded as an unsupported local runtime endpoint, not as
-a route or static-asset failure; every other unsupported local request still fails the
-audit. Full-page PNGs are regenerated beneath the ignored
+`mirror/verification.json`. Every unsupported local request, including an escaped
+Webflow commerce request to `POST /.wf_graphql/csrf`, fails the audit. A fully
+installed mirror makes no commerce request to that endpoint. Full-page PNGs are
+regenerated beneath the ignored
 `.firecrawl/mirror-verification/screenshots/` directory; the report records each path,
 SHA-256 digest, byte length, and dimensions. Use `--origin` to audit an already-running
 mirror, or `--manifest`, `--root`, `--output`, and `--screenshots` for a fixture mirror.
@@ -103,9 +105,36 @@ All catalog and product routes are statically generated. Collection cards and pr
 
 The cart supports add, remove, quantity changes, totals, an empty state, Escape-to-close, focus handoff, and local persistence under `tree-of-life-cart-v1`. Ring variants store the selected size as part of the line-item identity.
 
-Checkout is deliberately a safe demonstration: its provider-shaped fields validate customer, shipping, and test payment data locally and display the cart order summary, but the values are never transmitted or retained and no order is placed. Contact, newsletter, and quotation forms validate locally and show accessible success/error feedback without sending messages.
+The captured mirror has its own quotation-only flow. Run `npm run mirror:serve` and
+open `http://127.0.0.1:4173`; cart contents persist locally and every checkout path
+leads to `/request-for-quotation`. The request form collects first name, email, phone,
+residence, and an optional message. It does not collect payment, card, or full
+shipping-address data and never places an order. Trusted product details and estimated
+totals come from the captured local catalogue; a diamond expert confirms final pricing
+personally.
 
-No environment variables are currently required. Future adapters should be placed behind server-only modules and configured with variables such as:
+Real quotation email delivery requires these server-only environment variables, which
+must remain uncommitted:
+
+- `RESEND_API_KEY`
+- `QUOTATION_FROM_EMAIL`
+- `QUOTATION_TO_EMAIL` (optional)
+
+A sender at `resend.dev` can deliver only to the Resend account owner's address.
+Sending to another address requires a sender on a verified domain. Deterministic
+automated tests inject local senders and never contact Resend. Perform a live smoke
+submission only after explicitly configuring credentials, and label it as an external
+side effect because it sends a real message.
+
+The separate Next.js reconstruction keeps its original safe demonstration checkout.
+The captured mirror does not: its checkout redirects to the quotation-only route and
+contains no payment, card, or shipping-address collection. Contact and newsletter
+forms remain local demonstrations; mirror quotation delivery uses the explicitly
+configured server-side integration described above.
+
+No environment variables are required for the Next.js reconstruction or deterministic
+tests. Future adapters should be placed behind server-only modules and configured with
+variables such as:
 
 - `PAYMENT_PROVIDER_SECRET` / `NEXT_PUBLIC_PAYMENT_PROVIDER_KEY`
 - `EMAIL_PROVIDER_TOKEN` and destination configuration
