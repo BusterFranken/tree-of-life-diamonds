@@ -413,10 +413,10 @@ async function rewriteHtml(html, pageUrl, handlers) {
     cursor = match.index + match[0].length;
   }
   chunks.push(await rewriteMarkupTags(html.slice(cursor), pageUrl, handlers));
-  return removeWebflowBranding(chunks.join(""));
+  return chunks.join("");
 }
 
-function removeWebflowBranding(html) {
+function removeWebflowBrandingFromMarkup(html) {
   return html
     .replace(
       /\sdata-wf-(?:domain|status)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi,
@@ -429,8 +429,9 @@ function removeWebflowBranding(html) {
 }
 
 async function rewriteMarkupTags(html, pageUrl, handlers) {
+  const brandingFreeMarkup = removeWebflowBrandingFromMarkup(html);
   const rewrittenResources = await replaceAsync(
-    html,
+    brandingFreeMarkup,
     /<(?:link|script|img|source|video|audio|iframe)\b[^>]*>/gi,
     async (tag) => {
       const tagName = tag.match(/^<\s*([\w-]+)/)?.[1]?.toLowerCase() ?? "asset";

@@ -236,6 +236,10 @@ test.beforeAll(async () => {
             <a class="w-webflow-badge" href="https://webflow.com?utm_campaign=brandjs">
               <img alt="Made in Webflow" src="/assets/hero.jpg">
             </a>
+            <script>
+              const marker = \` data-wf-domain="runtime-value"\`;
+              const template = \`<a class="w-webflow-badge"><span>application data</span></a>\`;
+            </script>
           </body>
         </html>`);
       return;
@@ -598,8 +602,17 @@ test("removes Webflow branding triggers and static badge markup from captured pa
 
   expect(brandingManifest.complete).toBe(true);
   expect(html).toContain("Mirror content");
-  expect(html).not.toMatch(/\bdata-wf-(?:domain|status)\s*=/i);
-  expect(html).not.toMatch(/\bw-webflow-badge\b|made in webflow/i);
+  expect(html.match(/<html\b[^>]*>/i)?.[0]).not.toMatch(
+    /\bdata-wf-(?:domain|status)\s*=/i,
+  );
+  expect(html).not.toMatch(
+    /<a\b[^>]*\bw-webflow-badge\b[^>]*\b(?:href|data-href)\s*=/i,
+  );
+  expect(html).not.toMatch(/<img\b[^>]*\bmade in webflow\b/i);
+  expect(html).toContain('const marker = ` data-wf-domain="runtime-value"`;');
+  expect(html).toContain(
+    'const template = `<a class="w-webflow-badge"><span>application data</span></a>`;',
+  );
 });
 
 test("localizes recognized first-party URL literals in downloaded JavaScript", async () => {
