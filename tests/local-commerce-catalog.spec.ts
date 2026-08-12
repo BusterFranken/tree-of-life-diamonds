@@ -172,6 +172,20 @@ test("rejects name and price decoys outside the bounded current product markup",
   ).toThrow(/name|price|product markup/i);
 });
 
+test("rejects a closed product container when only a hidden sibling contains the product and form", () => {
+  expect(() =>
+    commerce.buildLocalCommerceCatalog({
+      sourceCatalog: { diamonds: sourceCatalog.diamonds, rings: [] },
+      productHtmlBySlug: {
+        K75400046: `<main><div class="product-layout product-item"></div><aside hidden><div class="title-wrapper">1.06 Carat Round Diamond</div><div class="price-text product-page">€ 8.415,00</div></aside>${diamondForm}<div class="collection-list-wrapper-2"></div></main>`,
+      },
+      assetsBySourceUrl: new Map([
+        [diamondImage, { localPath: "assets/diamond.png" }],
+      ]),
+    }),
+  ).toThrow(/product markup|contain/i);
+});
+
 test("rejects duplicate main price nodes inside the bounded current product markup", () => {
   expect(() =>
     commerce.buildLocalCommerceCatalog({

@@ -259,16 +259,17 @@ function currentProductForm(html, slug) {
 }
 
 function currentProductMarkup(html, form, slug) {
-  const containers = openingTags(html, "div").filter((tag) => {
-    const classes = exactQuotedAttribute(tag.tag, "class", slug)?.split(/\s+/);
-    if (
-      !classes?.includes("product-layout") ||
-      !classes.includes("product-item")
-    ) {
-      return false;
-    }
-    return tag.end <= form.start;
-  });
+  const containers = openingTags(html, "div")
+    .filter((tag) => {
+      const classes = exactQuotedAttribute(tag.tag, "class", slug)?.split(
+        /\s+/,
+      );
+      return (
+        classes?.includes("product-layout") && classes.includes("product-item")
+      );
+    })
+    .map((tag) => ({ ...tag, close: matchingClosingTag(html, tag, "div") }))
+    .filter((tag) => tag.end <= form.start && tag.close >= form.end);
   if (containers.length !== 1) {
     throw new Error(`Expected one bounded current product markup for ${slug}`);
   }
@@ -372,8 +373,10 @@ function exactQuotedAttribute(tag, name, slug) {
 
 function openingTags(html, tagName) {
   const tags = [];
+  const rawTextRanges = rawTextRangesFor(html);
   const expression = /<([A-Za-z][A-Za-z0-9:-]*)\b[^>]*>/g;
   for (const match of html.matchAll(expression)) {
+    if (inRawTextRange(match.index, rawTextRanges)) continue;
     if (!tagName || match[1].toLowerCase() === tagName.toLowerCase()) {
       tags.push({
         tag: match[0],
@@ -386,16 +389,33 @@ function openingTags(html, tagName) {
 }
 
 function matchingClosingTag(html, openingTag, tagName) {
+  const rawTextRanges = rawTextRangesFor(html);
   const expression = new RegExp(`<\\/?${tagName}\\b[^>]*>`, "gi");
   expression.lastIndex = openingTag.end;
   let depth = 1;
   let match;
   while ((match = expression.exec(html))) {
+    if (inRawTextRange(match.index, rawTextRanges)) continue;
     if (/^<\//.test(match[0])) depth -= 1;
     else if (!/\/>$/.test(match[0])) depth += 1;
     if (depth === 0) return match.index;
   }
   throw new Error(`Unclosed ${tagName} element`);
+}
+
+function rawTextRangesFor(html) {
+  return [
+    ...html.matchAll(
+      /<(script|style|textarea|title)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
+    ),
+  ].map((match) => ({
+    start: match.index,
+    end: match.index + match[0].length,
+  }));
+}
+
+function inRawTextRange(offset, ranges) {
+  return ranges.some((range) => offset >= range.start && offset < range.end);
 }
 
 function openingTagAttributes(tag) {
