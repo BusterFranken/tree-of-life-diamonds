@@ -323,6 +323,10 @@ test("committed mirror adds the synthetic account route and client without weake
   expect(accountHtml).not.toContain('aria-current="page"');
   expect(accountHtml).not.toContain("function renderCartItems()");
   expect(accountHtml).not.toContain("new MutationObserver");
+  expect(accountHtml).toContain(
+    'href="https://www.eigenvector.pro" class="footer1_credit-text">Website by Buster</a>',
+  );
+  expect(accountHtml).not.toContain("Website by Breems");
 
   for (const route of manifest.routes) {
     const html = await readFile(

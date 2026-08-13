@@ -277,6 +277,12 @@ test.beforeAll(async () => {
             <a class="w-webflow-badge" href="https://webflow.com?utm_campaign=brandjs">
               <img alt="Made in Webflow" src="/assets/hero.jpg">
             </a>
+            <footer>
+              <a href="https://www.bramvanvugt.com/" class="footer1_credit-text">Website by Breems</a>
+              <a data-class="footer1_credit-text" href="https://www.bramvanvugt.com/">Website by Breems</a>
+              <a class="footer1_credit-text" data-href="https://www.bramvanvugt.com/">Website by Breems</a>
+              <a data-config="prefix class='footer1_credit-text' suffix" href="https://www.bramvanvugt.com/">Website by Breems</a>
+            </footer>
             <script>
               const marker = \` data-wf-domain="runtime-value"\`;
               const template = \`<a class="w-webflow-badge"><span>application data</span></a>\`;
@@ -1004,6 +1010,18 @@ test("removes Webflow branding triggers and static badge markup from captured pa
     /<a\b[^>]*\bw-webflow-badge\b[^>]*\b(?:href|data-href)\s*=/i,
   );
   expect(html).not.toMatch(/<img\b[^>]*\bmade in webflow\b/i);
+  expect(html).toContain(
+    '<a href="https://www.eigenvector.pro" class="footer1_credit-text">Website by Buster</a>',
+  );
+  expect(html).toContain(
+    '<a data-class="footer1_credit-text" href="https://www.bramvanvugt.com/">Website by Breems</a>',
+  );
+  expect(html).toContain(
+    '<a class="footer1_credit-text" data-href="https://www.bramvanvugt.com/">Website by Breems</a>',
+  );
+  expect(html).toContain(
+    '<a data-config="prefix class=\'footer1_credit-text\' suffix" href="https://www.bramvanvugt.com/">Website by Breems</a>',
+  );
   expect(html).toContain('const marker = ` data-wf-domain="runtime-value"`;');
   expect(html).toContain(
     'const template = `<a class="w-webflow-badge"><span>application data</span></a>`;',

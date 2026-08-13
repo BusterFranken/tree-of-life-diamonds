@@ -533,7 +533,7 @@ async function rewriteHtml(html, pageUrl, handlers) {
 }
 
 function removeWebflowBrandingFromMarkup(html) {
-  return html
+  const brandingFreeMarkup = html
     .replace(
       /\sdata-wf-(?:domain|status)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi,
       "",
@@ -542,6 +542,136 @@ function removeWebflowBrandingFromMarkup(html) {
       /<a\b(?=[^>]*\bclass\s*=\s*(["'])[^"']*\bw-webflow-badge\b[^"']*\1)[^>]*>[\s\S]*?<\/a\s*>/gi,
       "",
     );
+  return rewriteFooterCredit(brandingFreeMarkup);
+}
+
+function rewriteFooterCredit(html) {
+  const chunks = [];
+  let outputCursor = 0;
+  let scanCursor = 0;
+
+  while (scanCursor < html.length) {
+    const tagStart = html.indexOf("<", scanCursor);
+    if (tagStart === -1) break;
+    if (html.startsWith("<!--", tagStart)) {
+      const commentEnd = html.indexOf("-->", tagStart + 4);
+      scanCursor = commentEnd === -1 ? html.length : commentEnd + 3;
+      continue;
+    }
+
+    const tagEnd = findMarkupTagEnd(html, tagStart);
+    if (tagEnd === -1) break;
+    const openingTag = html.slice(tagStart, tagEnd);
+    if (!/^<\s*a(?:\s|>)/i.test(openingTag)) {
+      scanCursor = tagEnd;
+      continue;
+    }
+
+    const attributes = parseOpeningTagAttributes(openingTag);
+    const classAttributes = attributes?.filter(
+      (attribute) => attribute.name.toLowerCase() === "class",
+    );
+    const hrefAttributes = attributes?.filter(
+      (attribute) => attribute.name.toLowerCase() === "href",
+    );
+    const footerClass = classAttributes?.[0]?.value
+      ?.split(/\s+/)
+      .includes("footer1_credit-text");
+    const oldHref = /^https:\/\/(?:www\.)?bramvanvugt\.com\/?$/i.test(
+      hrefAttributes?.[0]?.value ?? "",
+    );
+    const bodyMatch = html
+      .slice(tagEnd)
+      .match(/^(\s*)Website by Breems(\s*<\/a\s*>)/i);
+
+    if (
+      attributes &&
+      classAttributes.length === 1 &&
+      hrefAttributes.length === 1 &&
+      footerClass &&
+      oldHref &&
+      bodyMatch
+    ) {
+      const href = hrefAttributes[0];
+      const rewrittenTag = `${openingTag.slice(0, href.valueStart)}https://www.eigenvector.pro${openingTag.slice(href.valueEnd)}`;
+      const elementEnd = tagEnd + bodyMatch[0].length;
+      chunks.push(
+        html.slice(outputCursor, tagStart),
+        rewrittenTag,
+        `${bodyMatch[1]}Website by Buster${bodyMatch[2]}`,
+      );
+      outputCursor = elementEnd;
+      scanCursor = elementEnd;
+      continue;
+    }
+
+    scanCursor = tagEnd;
+  }
+
+  chunks.push(html.slice(outputCursor));
+  return chunks.join("");
+}
+
+function parseOpeningTagAttributes(tag) {
+  let cursor = 1;
+  while (cursor < tag.length && /\s/.test(tag[cursor])) cursor += 1;
+  while (cursor < tag.length && !/[\s/>]/.test(tag[cursor])) cursor += 1;
+  const attributes = [];
+
+  while (cursor < tag.length) {
+    while (cursor < tag.length && /\s/.test(tag[cursor])) cursor += 1;
+    if (tag[cursor] === ">") return attributes;
+    if (tag[cursor] === "/" && tag[cursor + 1] === ">") return attributes;
+
+    const nameStart = cursor;
+    while (cursor < tag.length && !/[\s=/>]/.test(tag[cursor])) cursor += 1;
+    if (cursor === nameStart) return null;
+    const name = tag.slice(nameStart, cursor);
+    while (cursor < tag.length && /\s/.test(tag[cursor])) cursor += 1;
+
+    let value = null;
+    let valueStart = cursor;
+    let valueEnd = cursor;
+    if (tag[cursor] === "=") {
+      cursor += 1;
+      while (cursor < tag.length && /\s/.test(tag[cursor])) cursor += 1;
+      const quote = tag[cursor];
+      if (quote === '"' || quote === "'") {
+        cursor += 1;
+        valueStart = cursor;
+        while (cursor < tag.length && tag[cursor] !== quote) cursor += 1;
+        if (cursor >= tag.length) return null;
+        valueEnd = cursor;
+        value = tag.slice(valueStart, valueEnd);
+        cursor += 1;
+      } else {
+        valueStart = cursor;
+        while (cursor < tag.length && !/[\s>]/.test(tag[cursor])) cursor += 1;
+        if (cursor === valueStart) return null;
+        valueEnd = cursor;
+        value = tag.slice(valueStart, valueEnd);
+      }
+    }
+    attributes.push({ name, value, valueStart, valueEnd });
+  }
+  return null;
+}
+
+function findMarkupTagEnd(html, start) {
+  let quote = null;
+  for (let index = start + 1; index < html.length; index += 1) {
+    const character = html[index];
+    if (quote) {
+      if (character === quote) quote = null;
+      continue;
+    }
+    if (character === '"' || character === "'") {
+      quote = character;
+      continue;
+    }
+    if (character === ">") return index + 1;
+  }
+  return -1;
 }
 
 async function rewriteMarkupTags(html, pageUrl, handlers) {
