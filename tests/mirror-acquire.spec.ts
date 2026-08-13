@@ -855,6 +855,44 @@ test("installer CLI refreshes generated routes from an explicit manifest", async
   ).resolves.toBe("window.cliAdapter = true;\n");
 });
 
+test("fails closed when the captured quotation shell cannot generate the synthetic account page", async () => {
+  // A source markup change must never publish a complete manifest entry for an account file that was not written.
+  const malformedRoot = await mkdtemp(
+    path.join(tmpdir(), "tree-of-life-account-shell-malformed-"),
+  );
+  const malformed = await acquireMirror({
+    sourceUrl: fixtureOrigin,
+    routes: ["/request-for-quotation"],
+    outputRoot: malformedRoot,
+    fetchImpl: async (input, init) => {
+      const url = new URL(input instanceof URL ? input.href : String(input));
+      if (url.pathname === "/request-for-quotation") {
+        return new Response(
+          "<!doctype html><html><head></head><body><main>Changed shell</main></body></html>",
+          {
+            status: 200,
+            headers: { "content-type": "text/html; charset=utf-8" },
+          },
+        );
+      }
+      return fetch(input, init);
+    },
+  });
+
+  expect(malformed.complete).toBe(false);
+  expect(malformed.routes.some((route) => route.route === "/account")).toBe(
+    false,
+  );
+  expect(malformed.failures).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ type: "account-page", route: "/account" }),
+    ]),
+  );
+  await expect(
+    access(path.join(malformedRoot, "site/account/index.html")),
+  ).rejects.toThrow();
+});
+
 test("writes a local commerce catalogue only for supplied product routes with local image paths", async () => {
   const catalogueRoot = await mkdtemp(
     path.join(tmpdir(), "tree-of-life-mirror-local-commerce-"),

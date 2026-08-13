@@ -5,6 +5,9 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
+import { createAccountHandler, createAccountRateLimiter } from "./account.mjs";
+import { createDemoAccountAdapters } from "./demo-account.mjs";
+import { createDemoTracrProvider } from "./tracr.mjs";
 import { createMirrorServer } from "./serve.mjs";
 
 const DEFAULT_MANIFEST = path.resolve("mirror/manifest.json");
@@ -184,6 +187,7 @@ async function verifyRoute({
   const page = await context.newPage();
   const requests = [];
   const observations = new Map();
+  const settledRequests = new WeakSet();
   let activeRequests = 0;
   let lastActivityAt = Date.now();
   const errors = [];
@@ -228,17 +232,28 @@ async function verifyRoute({
 
   page.on("response", (response) => {
     const observation = observations.get(response.request());
-    if (observation) observation.status = response.status();
+    if (observation) {
+      observation.status = response.status();
+      if (isExpectedSignedOutAccountResponse(observation, origin)) {
+        settleRequest(response.request());
+      }
+    }
     touchActivity();
   });
+
+  function settleRequest(request) {
+    if (settledRequests.has(request)) return;
+    settledRequests.add(request);
+    activeRequests = Math.max(0, activeRequests - 1);
+    touchActivity();
+  }
 
   const finishRequest = (request) => {
     const observation = observations.get(request);
     if (observation && observation.status === null) {
       observation.failure = request.failure()?.errorText ?? null;
     }
-    activeRequests = Math.max(0, activeRequests - 1);
-    touchActivity();
+    settleRequest(request);
   };
   page.on("requestfinished", finishRequest);
   page.on("requestfailed", finishRequest);
@@ -365,6 +380,7 @@ async function verifyRoute({
       .filter(
         (request) =>
           request.classification === "local" &&
+          !isExpectedSignedOutAccountResponse(request, origin) &&
           (request.failure !== null ||
             request.status === null ||
             request.status < 200 ||
@@ -407,6 +423,22 @@ async function verifyRoute({
   };
 }
 
+function isExpectedSignedOutAccountResponse(request, origin) {
+  if (request.status !== 401) return false;
+  try {
+    const url = new URL(request.url);
+    return (
+      url.origin === origin &&
+      ((request.method === "GET" && url.pathname === "/api/account/session") ||
+        (request.method === "POST" &&
+          url.pathname === "/api/account/refresh")) &&
+      url.search === ""
+    );
+  } catch {
+    return false;
+  }
+}
+
 export async function verifyMirror({
   manifestPath = DEFAULT_MANIFEST,
   root,
@@ -442,8 +474,32 @@ export async function verifyMirror({
 
   try {
     if (!localOrigin) {
-      server = await createMirrorServer({ root: resolvedRoot });
+      const addressOrigin = `http://${host}:${port || 80}`;
+      const accountHandler = createAccountHandler({
+        ...createDemoAccountAdapters(),
+        tracrProvider: createDemoTracrProvider(),
+        origin: addressOrigin,
+        rateLimiter: createAccountRateLimiter(),
+      });
+      server = await createMirrorServer({
+        root: resolvedRoot,
+        accountHandler,
+      });
       localOrigin = await listen(server, host, port);
+      if (new URL(addressOrigin).port !== new URL(localOrigin).port) {
+        await closeServer(server);
+        const boundAccountHandler = createAccountHandler({
+          ...createDemoAccountAdapters(),
+          tracrProvider: createDemoTracrProvider(),
+          origin: localOrigin,
+          rateLimiter: createAccountRateLimiter(),
+        });
+        server = await createMirrorServer({
+          root: resolvedRoot,
+          accountHandler: boundAccountHandler,
+        });
+        localOrigin = await listen(server, host, new URL(localOrigin).port);
+      }
     }
     if (!browser) {
       browser = await chromium.launch({ headless: true });

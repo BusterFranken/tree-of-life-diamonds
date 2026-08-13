@@ -373,21 +373,71 @@ export async function acquireMirror({
     });
   }
 
-  await installLocalCommerce({
+  const installation = await installLocalCommerce({
     siteRoot,
     routes: routeEntries,
     clientSourcePath: path.resolve(
       path.dirname(fileURLToPath(import.meta.url)),
       "client/local-commerce.js",
     ),
+    accountClientSourcePath: path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "client/local-account.js",
+    ),
   });
+
+  const capturedRouteCount = routeEntries.length;
+  const accountShell = routeEntries.find(
+    (entry) => entry.route === "/request-for-quotation",
+  );
+  if (accountShell && installation.accountGenerated) {
+    try {
+      const accountClientPath = "local-account/local-account.js";
+      const accountClientBytes = await readFile(
+        resolveSitePath(siteRoot, accountClientPath),
+      );
+      const accountClientSha256 = createHash("sha256")
+        .update(accountClientBytes)
+        .digest("hex");
+      routeEntries.push({
+        route: "/account",
+        html: "account/index.html",
+        assets: [
+          ...accountShell.assets,
+          {
+            url: "/local-account/local-account.js",
+            localPath: accountClientPath,
+            contentType: "application/javascript; charset=utf-8",
+            sourceSha256: accountClientSha256,
+            sha256: accountClientSha256,
+            bytes: accountClientBytes.byteLength,
+          },
+        ],
+        externalDependencies: [...accountShell.externalDependencies],
+      });
+    } catch (error) {
+      failures.push({
+        type: "account-page",
+        route: "/account",
+        url: source.href,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  } else if (requestedRoutes.includes("/request-for-quotation")) {
+    failures.push({
+      type: "account-page",
+      route: "/account",
+      url: source.href,
+      message: "Account page requires the captured quotation shell",
+    });
+  }
 
   const manifest = {
     version: 1,
     source: source.href,
     complete:
       failures.length === 0 &&
-      routeEntries.length === requestedRoutes.length &&
+      capturedRouteCount === requestedRoutes.length &&
       !discovery.diagnostics.some((item) => item.severity === "error"),
     routeDiscovery: {
       routes: requestedRoutes,

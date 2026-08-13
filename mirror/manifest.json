@@ -99021,6 +99021,309 @@
           "url": "https://challenges.cloudflare.com/turnstile/v0/api.js"
         }
       ]
+    },
+    {
+      "route": "/account",
+      "html": "account/index.html",
+      "assets": [
+        {
+          "url": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/css/tree-of-life-diamonds-5b313b7b0a66bcc8a.webflow.shared.5b86e23e5.css",
+          "localPath": "assets/82651a111e307f564ee98a599a869faa92ce0c9c63a89e049a707011884ee568.css",
+          "contentType": "text/css",
+          "sourceSha256": "f318158839bac56284be0738cf5862ab51131ab415c05d2c05fa41dea177783e",
+          "sha256": "82651a111e307f564ee98a599a869faa92ce0c9c63a89e049a707011884ee568",
+          "bytes": 216512,
+          "dependencies": [
+            "https://d3e54v103j8qbb.cloudfront.net/static/custom-checkbox-checkmark.589d534424.svg",
+            "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/67d0575cd1c5b2fdb2d9c258_header%20brilliance%20trade.jpg",
+            "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/67d2f0b1c4e910a7ce27c71b_Diamant%20expert%20met%20loup.jpg",
+            "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/67d423dc725b4244f4cf5eb9_Who-should-wear-White-Sapphire-and-Diamond-Gemstone.jpg.webp",
+            "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/67d42976c77645f4d168ba78_Diamant-verkopen-afbeelding.webp",
+            "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/67d42ae911220f7da063febc_1280x720-CS-Tracability1-20240812114605.webp",
+            "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/67e274d28f2300b68b1a74ca_Alliances-femme-1.webp",
+            "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/67d18538e85e9909de617e69_Engagement_Rings%20(1)%20%20ok%20kleur%20corr.jpg",
+            "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/66b1e324f8de0830abda1d6d_about-img.png",
+            "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/67dc0cfe49ff616599702af8_diamond-days-800-x-400.png",
+            "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/66b1e920065a7cab32f17152_contact-img.png",
+            "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/66b097fbb7b0cb14d9dd2c91_bg-image-hero.png",
+            "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/677e87877e4a4c73cbaded27_search.svg",
+            "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/677e87877e4a4c73cbaded24_arrow.svg",
+            "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/67921d382d4baab5694651f3_diamond-placeholderV2.png",
+            "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/67dc3142b6293a2502e02432_Group.svg",
+            "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/67dc3142b6293a2502e02431_Group%20(1).svg"
+          ]
+        },
+        {
+          "url": "https://cdn.prod.website-files.com/668e8354fdda33da45782e8b/668e8355fdda33da45782f63_fav-icon.png",
+          "localPath": "assets/df98bc29bd465ee1daef9d42a3a019b4dcbf18d156ad95dba6e94f25cb41a4fc.png",
+          "contentType": "image/png",
+          "sourceSha256": "df98bc29bd465ee1daef9d42a3a019b4dcbf18d156ad95dba6e94f25cb41a4fc",
+          "sha256": "df98bc29bd465ee1daef9d42a3a019b4dcbf18d156ad95dba6e94f25cb41a4fc",
+          "bytes": 298
+        },
+        {
+          "url": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/66a2454845b95aa7ea6a3fb0_web-clip.png",
+          "localPath": "assets/cb52c8b4b6c243390929e0ad8fccc7ff2446f9592c2670370a89ed745bc0664d.png",
+          "contentType": "image/png",
+          "sourceSha256": "cb52c8b4b6c243390929e0ad8fccc7ff2446f9592c2670370a89ed745bc0664d",
+          "sha256": "cb52c8b4b6c243390929e0ad8fccc7ff2446f9592c2670370a89ed745bc0664d",
+          "bytes": 1690
+        },
+        {
+          "url": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/67dbe2643d3136dc75f7907f_logo-svg-navbar-black.png",
+          "localPath": "assets/c9005988a5565ebaee46522c97261ab08911b71621f7f5a37dbb868c1807b723.png",
+          "contentType": "image/png",
+          "sourceSha256": "c9005988a5565ebaee46522c97261ab08911b71621f7f5a37dbb868c1807b723",
+          "sha256": "c9005988a5565ebaee46522c97261ab08911b71621f7f5a37dbb868c1807b723",
+          "bytes": 36112
+        },
+        {
+          "url": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/67dbe281308247c326a56192_logo-svg-navbar.png",
+          "localPath": "assets/2684617c2e1a218282a1e529782cef4956cc8e833ead1e841e9f899de4d618ba.png",
+          "contentType": "image/png",
+          "sourceSha256": "2684617c2e1a218282a1e529782cef4956cc8e833ead1e841e9f899de4d618ba",
+          "sha256": "2684617c2e1a218282a1e529782cef4956cc8e833ead1e841e9f899de4d618ba",
+          "bytes": 34530
+        },
+        {
+          "url": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/66b0950ebf779e8be4737bb4_Shopping%20Bag.svg",
+          "localPath": "assets/ff9cbafae8345dbfa7619e2ba18a955e1a6243388695e0554f83cd36037af21c.svg",
+          "contentType": "image/svg+xml",
+          "sourceSha256": "ff9cbafae8345dbfa7619e2ba18a955e1a6243388695e0554f83cd36037af21c",
+          "sha256": "ff9cbafae8345dbfa7619e2ba18a955e1a6243388695e0554f83cd36037af21c",
+          "bytes": 2684
+        },
+        {
+          "url": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/66b09729bf779e8be474ce6f_Shopping%20Bag-black.svg",
+          "localPath": "assets/967eb78be21475fbc9c96d904fbdfb804190e68f90f804b07efde18118e8c494.svg",
+          "contentType": "image/svg+xml",
+          "sourceSha256": "967eb78be21475fbc9c96d904fbdfb804190e68f90f804b07efde18118e8c494",
+          "sha256": "967eb78be21475fbc9c96d904fbdfb804190e68f90f804b07efde18118e8c494",
+          "bytes": 3100
+        },
+        {
+          "url": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/66b0c501bfefc36e0e2ed672_logo-white.svg",
+          "localPath": "assets/25f0165391a5fa417b5424929bf7669fea407d27ee26e4ca9a6fcc3716b3069c.svg",
+          "contentType": "image/svg+xml",
+          "sourceSha256": "25f0165391a5fa417b5424929bf7669fea407d27ee26e4ca9a6fcc3716b3069c",
+          "sha256": "25f0165391a5fa417b5424929bf7669fea407d27ee26e4ca9a6fcc3716b3069c",
+          "bytes": 89329
+        },
+        {
+          "url": "https://d3e54v103j8qbb.cloudfront.net/js/jquery-3.5.1.min.dc5e7f18c8.js?site=66a2454845b95aa7ea6a3fa5",
+          "localPath": "assets/f7f6a5894f1d19ddad6fa392b2ece2c5e578cbf7da4ea805b6885eb6985b6e3d.js",
+          "contentType": "application/javascript",
+          "sourceSha256": "f7f6a5894f1d19ddad6fa392b2ece2c5e578cbf7da4ea805b6885eb6985b6e3d",
+          "sha256": "f7f6a5894f1d19ddad6fa392b2ece2c5e578cbf7da4ea805b6885eb6985b6e3d",
+          "bytes": 89476
+        },
+        {
+          "url": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/js/webflow.schunk.0e77e8610c42c2bf.js",
+          "localPath": "assets/fedee6ee5bcd1cf176f59a6701fd67c25cebf27e18e7e90bf2663f282114316e.js",
+          "contentType": "text/javascript",
+          "sourceSha256": "fedee6ee5bcd1cf176f59a6701fd67c25cebf27e18e7e90bf2663f282114316e",
+          "sha256": "fedee6ee5bcd1cf176f59a6701fd67c25cebf27e18e7e90bf2663f282114316e",
+          "bytes": 862858
+        },
+        {
+          "url": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/js/webflow.f985ec01.e789198027685301.js",
+          "localPath": "assets/416979b2d3882dc9bcb6f53cb87fbeb61bdc63ac0c00bff0209085c56bee2b64.js",
+          "contentType": "text/javascript",
+          "sourceSha256": "9cc62471629951358db14467adee8236a8fdb7e612fea24ab1809a50f6161043",
+          "sha256": "416979b2d3882dc9bcb6f53cb87fbeb61bdc63ac0c00bff0209085c56bee2b64",
+          "bytes": 390318,
+          "dependencies": [
+            "https://d3e54v103j8qbb.cloudfront.net/img/webflow-badge-icon-d2.89e12c322e.svg",
+            "https://d3e54v103j8qbb.cloudfront.net/img/webflow-badge-text-d2.c82cec3b78.svg"
+          ]
+        },
+        {
+          "url": "https://d3e54v103j8qbb.cloudfront.net/static/custom-checkbox-checkmark.589d534424.svg",
+          "localPath": "assets/121f8dc257d116b52e8d91b2c735fd52e7516c268b6c721c60ac45d22d5e6404.svg",
+          "contentType": "image/svg+xml",
+          "sourceSha256": "121f8dc257d116b52e8d91b2c735fd52e7516c268b6c721c60ac45d22d5e6404",
+          "sha256": "121f8dc257d116b52e8d91b2c735fd52e7516c268b6c721c60ac45d22d5e6404",
+          "bytes": 167
+        },
+        {
+          "url": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/67d0575cd1c5b2fdb2d9c258_header%20brilliance%20trade.jpg",
+          "localPath": "assets/14ba438af31234ab29f3b70b296865c0551e096f746e0be91fba9a7eebb06ac2.jpg",
+          "contentType": "image/jpeg",
+          "sourceSha256": "14ba438af31234ab29f3b70b296865c0551e096f746e0be91fba9a7eebb06ac2",
+          "sha256": "14ba438af31234ab29f3b70b296865c0551e096f746e0be91fba9a7eebb06ac2",
+          "bytes": 730715
+        },
+        {
+          "url": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/67d2f0b1c4e910a7ce27c71b_Diamant%20expert%20met%20loup.jpg",
+          "localPath": "assets/6672631c745b93af99d1e629e94f16980c3a01ab740aeebefc5c4dc4f6727de3.jpg",
+          "contentType": "image/jpeg",
+          "sourceSha256": "6672631c745b93af99d1e629e94f16980c3a01ab740aeebefc5c4dc4f6727de3",
+          "sha256": "6672631c745b93af99d1e629e94f16980c3a01ab740aeebefc5c4dc4f6727de3",
+          "bytes": 256337
+        },
+        {
+          "url": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/67d423dc725b4244f4cf5eb9_Who-should-wear-White-Sapphire-and-Diamond-Gemstone.jpg.webp",
+          "localPath": "assets/d562dd810b90d93e1d2a1de3be26914a3283896006c8287e07ec38d151b64c83.webp",
+          "contentType": "image/webp",
+          "sourceSha256": "d562dd810b90d93e1d2a1de3be26914a3283896006c8287e07ec38d151b64c83",
+          "sha256": "d562dd810b90d93e1d2a1de3be26914a3283896006c8287e07ec38d151b64c83",
+          "bytes": 21722
+        },
+        {
+          "url": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/67d42976c77645f4d168ba78_Diamant-verkopen-afbeelding.webp",
+          "localPath": "assets/792fc7865f26187755d1fa82066dd1a1859f832d37db5b007bf81da4237125d6.webp",
+          "contentType": "image/webp",
+          "sourceSha256": "792fc7865f26187755d1fa82066dd1a1859f832d37db5b007bf81da4237125d6",
+          "sha256": "792fc7865f26187755d1fa82066dd1a1859f832d37db5b007bf81da4237125d6",
+          "bytes": 26804
+        },
+        {
+          "url": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/67d42ae911220f7da063febc_1280x720-CS-Tracability1-20240812114605.webp",
+          "localPath": "assets/f2b434b611d6229fd861a47b98983071d39a3e9c2370af720589fb47d86b2a42.webp",
+          "contentType": "image/webp",
+          "sourceSha256": "f2b434b611d6229fd861a47b98983071d39a3e9c2370af720589fb47d86b2a42",
+          "sha256": "f2b434b611d6229fd861a47b98983071d39a3e9c2370af720589fb47d86b2a42",
+          "bytes": 57116
+        },
+        {
+          "url": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/67e274d28f2300b68b1a74ca_Alliances-femme-1.webp",
+          "localPath": "assets/31444c14144b7c8d727a8e58478b3bef713d8aa1dea179827533ba28fd041db9.webp",
+          "contentType": "image/webp",
+          "sourceSha256": "31444c14144b7c8d727a8e58478b3bef713d8aa1dea179827533ba28fd041db9",
+          "sha256": "31444c14144b7c8d727a8e58478b3bef713d8aa1dea179827533ba28fd041db9",
+          "bytes": 56826
+        },
+        {
+          "url": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/67d18538e85e9909de617e69_Engagement_Rings%20(1)%20%20ok%20kleur%20corr.jpg",
+          "localPath": "assets/63417221d180ee83ba2d54de7eb62cfeb1328eaf827708f548a4ff11e03ce05e.jpg",
+          "contentType": "image/jpeg",
+          "sourceSha256": "63417221d180ee83ba2d54de7eb62cfeb1328eaf827708f548a4ff11e03ce05e",
+          "sha256": "63417221d180ee83ba2d54de7eb62cfeb1328eaf827708f548a4ff11e03ce05e",
+          "bytes": 71848
+        },
+        {
+          "url": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/66b1e324f8de0830abda1d6d_about-img.png",
+          "localPath": "assets/466dc2bab13a8fca441232825210e5628518a62c52bf8a9444cf12b9dad11fb6.png",
+          "contentType": "image/png",
+          "sourceSha256": "466dc2bab13a8fca441232825210e5628518a62c52bf8a9444cf12b9dad11fb6",
+          "sha256": "466dc2bab13a8fca441232825210e5628518a62c52bf8a9444cf12b9dad11fb6",
+          "bytes": 1445752
+        },
+        {
+          "url": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/67dc0cfe49ff616599702af8_diamond-days-800-x-400.png",
+          "localPath": "assets/4aeeca4cead3328c89e1385323dc13c64f5a8166e6dbd70a5f9a6fcee01843ce.png",
+          "contentType": "image/png",
+          "sourceSha256": "4aeeca4cead3328c89e1385323dc13c64f5a8166e6dbd70a5f9a6fcee01843ce",
+          "sha256": "4aeeca4cead3328c89e1385323dc13c64f5a8166e6dbd70a5f9a6fcee01843ce",
+          "bytes": 711762
+        },
+        {
+          "url": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/66b1e920065a7cab32f17152_contact-img.png",
+          "localPath": "assets/e73938ce8a758f1193497c1d1bbd050ad3c081a2ecfce3656fd842738ca5d25f.png",
+          "contentType": "image/png",
+          "sourceSha256": "e73938ce8a758f1193497c1d1bbd050ad3c081a2ecfce3656fd842738ca5d25f",
+          "sha256": "e73938ce8a758f1193497c1d1bbd050ad3c081a2ecfce3656fd842738ca5d25f",
+          "bytes": 967954
+        },
+        {
+          "url": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/66b097fbb7b0cb14d9dd2c91_bg-image-hero.png",
+          "localPath": "assets/766ea933e1e84af1ee1630b946debc7ae4b4e2a118d326e7490edb9d0e0c47fa.png",
+          "contentType": "image/png",
+          "sourceSha256": "766ea933e1e84af1ee1630b946debc7ae4b4e2a118d326e7490edb9d0e0c47fa",
+          "sha256": "766ea933e1e84af1ee1630b946debc7ae4b4e2a118d326e7490edb9d0e0c47fa",
+          "bytes": 1273786
+        },
+        {
+          "url": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/677e87877e4a4c73cbaded27_search.svg",
+          "localPath": "assets/9a96b2f40e686999238cee391e0cb6106f13dab12cb2d4d1ce6fffc5546e5e50.svg",
+          "contentType": "image/svg+xml",
+          "sourceSha256": "9a96b2f40e686999238cee391e0cb6106f13dab12cb2d4d1ce6fffc5546e5e50",
+          "sha256": "9a96b2f40e686999238cee391e0cb6106f13dab12cb2d4d1ce6fffc5546e5e50",
+          "bytes": 705
+        },
+        {
+          "url": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/677e87877e4a4c73cbaded24_arrow.svg",
+          "localPath": "assets/6601bada7664f7a85e52fde7502738562999b271cfad2274acd1958987d46eeb.svg",
+          "contentType": "image/svg+xml",
+          "sourceSha256": "6601bada7664f7a85e52fde7502738562999b271cfad2274acd1958987d46eeb",
+          "sha256": "6601bada7664f7a85e52fde7502738562999b271cfad2274acd1958987d46eeb",
+          "bytes": 883
+        },
+        {
+          "url": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/67921d382d4baab5694651f3_diamond-placeholderV2.png",
+          "localPath": "assets/15f87bee61fbe51aea8521dba5a451b3a4543e4733bf46d454c3d489547ba4b4.png",
+          "contentType": "image/png",
+          "sourceSha256": "15f87bee61fbe51aea8521dba5a451b3a4543e4733bf46d454c3d489547ba4b4",
+          "sha256": "15f87bee61fbe51aea8521dba5a451b3a4543e4733bf46d454c3d489547ba4b4",
+          "bytes": 1288975
+        },
+        {
+          "url": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/67dc3142b6293a2502e02432_Group.svg",
+          "localPath": "assets/3558c4ece18cc2e20b3b0c9e3cbd5ecae402cc183e61e7dc2a77cbd071938484.svg",
+          "contentType": "image/svg+xml",
+          "sourceSha256": "3558c4ece18cc2e20b3b0c9e3cbd5ecae402cc183e61e7dc2a77cbd071938484",
+          "sha256": "3558c4ece18cc2e20b3b0c9e3cbd5ecae402cc183e61e7dc2a77cbd071938484",
+          "bytes": 319
+        },
+        {
+          "url": "https://cdn.prod.website-files.com/66a2454845b95aa7ea6a3fa5/67dc3142b6293a2502e02431_Group%20(1).svg",
+          "localPath": "assets/e1d957a088905c5b15b398886bbbce8ae3a51fcd2bb9450bd6d5c590e724707f.svg",
+          "contentType": "image/svg+xml",
+          "sourceSha256": "e1d957a088905c5b15b398886bbbce8ae3a51fcd2bb9450bd6d5c590e724707f",
+          "sha256": "e1d957a088905c5b15b398886bbbce8ae3a51fcd2bb9450bd6d5c590e724707f",
+          "bytes": 316
+        },
+        {
+          "url": "https://d3e54v103j8qbb.cloudfront.net/img/webflow-badge-icon-d2.89e12c322e.svg",
+          "localPath": "assets/00f45354c11a12591485977633a0e03952cdf1ff2de403e10ec846db8cc508a9.svg",
+          "contentType": "image/svg+xml",
+          "sourceSha256": "00f45354c11a12591485977633a0e03952cdf1ff2de403e10ec846db8cc508a9",
+          "sha256": "00f45354c11a12591485977633a0e03952cdf1ff2de403e10ec846db8cc508a9",
+          "bytes": 421
+        },
+        {
+          "url": "https://d3e54v103j8qbb.cloudfront.net/img/webflow-badge-text-d2.c82cec3b78.svg",
+          "localPath": "assets/3202cb640fada345ab99415bd087f28e6fea1c3009dba51d183cc37bce036cd7.svg",
+          "contentType": "image/svg+xml",
+          "sourceSha256": "3202cb640fada345ab99415bd087f28e6fea1c3009dba51d183cc37bce036cd7",
+          "sha256": "3202cb640fada345ab99415bd087f28e6fea1c3009dba51d183cc37bce036cd7",
+          "bytes": 9912
+        },
+        {
+          "url": "/local-account/local-account.js",
+          "localPath": "local-account/local-account.js",
+          "contentType": "application/javascript; charset=utf-8",
+          "sourceSha256": "f5dba0ae07a31941ba3a0b9dd025d300822904af490b71c7499e4725932b2bde",
+          "sha256": "f5dba0ae07a31941ba3a0b9dd025d300822904af490b71c7499e4725932b2bde",
+          "bytes": 19215
+        }
+      ],
+      "externalDependencies": [
+        {
+          "type": "script:src",
+          "url": "https://ajax.googleapis.com/ajax/libs/webfont/1.6.26/webfont.js"
+        },
+        {
+          "type": "link:href",
+          "url": "https://cdn.jsdelivr.net/npm/swiper@8/swiper-bundle.min.css"
+        },
+        {
+          "type": "script:src",
+          "url": "https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"
+        },
+        {
+          "type": "script:src",
+          "url": "https://cdn.jsdelivr.net/gh/studio-freight/lenis@1.0.23/bundled/lenis.min.js"
+        },
+        {
+          "type": "javascript:url",
+          "url": "https://webflow.com/site/third-party-cookie-check.html"
+        },
+        {
+          "type": "javascript:url",
+          "url": "https://challenges.cloudflare.com/turnstile/v0/api.js"
+        }
+      ]
     }
   ],
   "failures": [

@@ -233,6 +233,59 @@ test("verifies a manifest route and records its local requests and screenshot", 
   expect(persisted).toEqual(report);
 });
 
+test("verifies the installed shared account session probe with the deterministic local account boundary", async ({
+  browser,
+}) => {
+  // Starting verification without the same local account handler as the shipped demo server makes every shared nav probe a false 503.
+  const fixture = await createFixture({
+    html: `<!doctype html><html><body><script>
+      fetch("/api/account/session", { credentials: "same-origin" })
+        .then((response) => response.status === 401
+          ? fetch("/api/account/refresh", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "content-type": "application/json" },
+              body: "{}",
+            })
+          : response)
+        .catch(() => undefined);
+    </script></body></html>`,
+  });
+
+  const report = await runFixture(browser, fixture);
+
+  expect(report.routes[0].badLocalRequests).toEqual([]);
+  expect(report.routes[0]).toMatchObject({
+    status: 200,
+    firstPartyLeaks: [],
+    thirdPartyRequests: [],
+    errors: [],
+  });
+  expect(report.summary.routesVerified).toBe(1);
+});
+
+test("rejects near-miss anonymous account responses instead of broadening the verifier exception", async ({
+  browser,
+}) => {
+  // Guards against hiding broken account methods, paths, queries, or non-401 responses behind the anonymous probe allowance.
+  const fixture = await createFixture({
+    html: `<!doctype html><html><body><script>
+      for (const [path, options] of [
+        ["/api/account/session?probe=1", {}],
+        ["/api/account/session", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }],
+        ["/api/account/sessions", {}],
+        ["/api/account/refresh?probe=1", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }],
+        ["/api/account/refresh", {}],
+      ]) fetch(path, options).catch(() => undefined);
+    </script></body></html>`,
+  });
+
+  const report = await runFixture(browser, fixture);
+
+  expect(report.routes[0].badLocalRequests).toHaveLength(5);
+  expect(report.summary.routesVerified).toBe(0);
+});
+
 test("fails when a page requests the configured first-party source host", async ({
   browser,
 }) => {

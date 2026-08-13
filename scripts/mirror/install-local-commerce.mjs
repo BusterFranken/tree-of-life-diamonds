@@ -2,14 +2,21 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { renderAccountPage } from "./account-page.mjs";
+
 const ADAPTER_TAG =
   '<script src="/local-commerce/local-commerce.js" data-local-commerce="true"></script>';
+const ACCOUNT_TAG =
+  '<script src="/local-account/local-account.js" data-local-account="true"></script>';
+const ACCOUNT_NAV =
+  '<a href="/account" class="navbar2_link account-nav-link w-inline-block" data-local-account-nav="true" aria-label="Login"><svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1"><circle cx="12" cy="8" r="4"></circle><path d="M4 21a8 8 0 0 1 16 0"></path></svg><span data-account-nav-label>Login</span></a>';
 const RAW_TEXT_ELEMENTS = new Set(["script", "style", "textarea", "title"]);
 
 export async function installLocalCommerce({
   siteRoot,
   routes,
   clientSourcePath,
+  accountClientSourcePath,
 }) {
   const resolvedSiteRoot = path.resolve(siteRoot);
   const clientTarget = resolveContained(
@@ -21,15 +28,59 @@ export async function installLocalCommerce({
   await mkdir(path.dirname(clientTarget), { recursive: true });
   await writeFile(clientTarget, clientSource);
 
-  for (const route of routes) {
+  if (accountClientSourcePath) {
+    const accountClientSource = await readFile(accountClientSourcePath, "utf8");
+    const accountClientTarget = resolveContained(
+      resolvedSiteRoot,
+      "local-account/local-account.js",
+    );
+    await mkdir(path.dirname(accountClientTarget), { recursive: true });
+    await writeFile(accountClientTarget, accountClientSource);
+  }
+
+  const shellRoute = routes.find(
+    (route) =>
+      route?.route === "/request-for-quotation" ||
+      route === "/request-for-quotation",
+  );
+  let accountGenerated = false;
+  if (shellRoute && accountClientSourcePath) {
+    const shellHtml = await readFile(
+      resolveContained(resolvedSiteRoot, routeHtmlPath(shellRoute)),
+      "utf8",
+    );
+    try {
+      const accountHtml = renderAccountPage({ shellHtml });
+      const accountTarget = resolveContained(
+        resolvedSiteRoot,
+        "account/index.html",
+      );
+      await mkdir(path.dirname(accountTarget), { recursive: true });
+      await writeFile(accountTarget, accountHtml);
+      accountGenerated = true;
+    } catch (error) {
+      if (!/Account shell boundaries not found/.test(String(error)))
+        throw error;
+    }
+  }
+
+  const installedRoutes = accountGenerated
+    ? [
+        ...routes.filter((route) => route?.route !== "/account"),
+        { route: "/account", html: "account/index.html" },
+      ]
+    : routes;
+  for (const route of installedRoutes) {
     const htmlPath = routeHtmlPath(route);
     const target = resolveContained(resolvedSiteRoot, htmlPath);
     const html = await readFile(target, "utf8");
     const installed = installIntoHtml(html, {
       removeObsoleteQuotation: isQuotationRoute(route, htmlPath),
+      installAccount: Boolean(accountClientSourcePath),
     });
     if (installed !== html) await writeFile(target, installed);
   }
+  return { accountGenerated };
 }
 
 function isQuotationRoute(route, htmlPath) {
@@ -71,7 +122,10 @@ function resolveContained(root, relativePath) {
   return target;
 }
 
-function installIntoHtml(html, { removeObsoleteQuotation = false } = {}) {
+function installIntoHtml(
+  html,
+  { removeObsoleteQuotation = false, installAccount = false } = {},
+) {
   let cleaned = html;
   if (removeObsoleteQuotation) {
     const obsoleteSpans = scanMarkup(cleaned)
@@ -94,6 +148,69 @@ function installIntoHtml(html, { removeObsoleteQuotation = false } = {}) {
     cleaned = `${cleaned.slice(0, span.start)}${cleaned.slice(span.end)}`;
   }
 
+  const accountSpans = [];
+  for (const token of scanMarkup(cleaned)) {
+    if (token.closing) continue;
+    assertUnambiguousMarker(token.tag, "data-local-account");
+    assertUnambiguousMarker(token.tag, "data-local-account-nav");
+    if (
+      token.name === "script" &&
+      hasExactTrueAttribute(token.tag, "data-local-account")
+    ) {
+      accountSpans.push({ start: token.start, end: token.elementEnd });
+    } else if (
+      token.name === "a" &&
+      hasExactTrueAttribute(token.tag, "data-local-account-nav")
+    ) {
+      accountSpans.push({
+        start: token.start,
+        end: findMatchingElementEnd(cleaned, token),
+      });
+    }
+  }
+  for (const span of accountSpans.sort((a, b) => b.start - a.start)) {
+    cleaned = `${cleaned.slice(0, span.start)}${cleaned.slice(span.end)}`;
+  }
+
+  const tokens = scanMarkup(cleaned);
+  const cartOpener = tokens.find(
+    (token) =>
+      token.name === "a" &&
+      !token.closing &&
+      hasUniqueAttributeValue(token.tag, "id", "open-cart") &&
+      hasUniqueAttributeValue(
+        token.tag,
+        "data-node-type",
+        "commerce-cart-open-link",
+      ),
+  );
+  const cartWrapper = cartOpener
+    ? tokens
+        .filter(
+          (token) =>
+            token.name === "div" &&
+            !token.closing &&
+            token.start < cartOpener.start &&
+            hasUniqueAttributeValue(
+              token.tag,
+              "data-node-type",
+              "commerce-cart-wrapper",
+            ) &&
+            findMatchingElementEnd(cleaned, token) >= cartOpener.end,
+        )
+        .at(-1)
+    : null;
+  if (cartWrapper && installAccount) {
+    cleaned = `${cleaned.slice(0, cartWrapper.start)}${ACCOUNT_NAV}${cleaned.slice(cartWrapper.start)}`;
+  } else if (installAccount) {
+    const bodyClose = tokens.find(
+      (token) => token.name === "body" && token.closing,
+    );
+    if (bodyClose) {
+      cleaned = `${cleaned.slice(0, bodyClose.start)}${ACCOUNT_NAV}${cleaned.slice(bodyClose.start)}`;
+    }
+  }
+
   const head = scanMarkup(cleaned).find(
     (token) => token.name === "head" && !token.closing,
   );
@@ -106,9 +223,45 @@ function installIntoHtml(html, { removeObsoleteQuotation = false } = {}) {
       htmlElement?.end ??
       cleaned.match(/^\s*<!doctype\b[^>]*>/i)?.[0].length ??
       0;
-    return `${cleaned.slice(0, insertionPoint)}<head>${ADAPTER_TAG}</head>${cleaned.slice(insertionPoint)}`;
+    return `${cleaned.slice(0, insertionPoint)}<head>${ADAPTER_TAG}${installAccount ? ACCOUNT_TAG : ""}</head>${cleaned.slice(insertionPoint)}`;
   }
-  return `${cleaned.slice(0, head.end)}${ADAPTER_TAG}${cleaned.slice(head.end)}`;
+  return `${cleaned.slice(0, head.end)}${ADAPTER_TAG}${installAccount ? ACCOUNT_TAG : ""}${cleaned.slice(head.end)}`;
+}
+
+function assertUnambiguousMarker(tag, expectedName) {
+  const attributes = parseOpeningTagAttributes(tag);
+  if (!attributes) return;
+  const matches = attributes.filter(
+    (attribute) => attribute.name.toLowerCase() === expectedName.toLowerCase(),
+  );
+  if (matches.length > 1) {
+    throw new Error(`Ambiguous ${expectedName} marker`);
+  }
+}
+
+function hasUniqueAttributeValue(tag, expectedName, expectedValue) {
+  const attributes = parseOpeningTagAttributes(tag);
+  if (!attributes) return false;
+  const matches = attributes.filter(
+    (attribute) => attribute.name.toLowerCase() === expectedName.toLowerCase(),
+  );
+  return (
+    matches.length === 1 &&
+    matches[0].value?.toLowerCase() === expectedValue.toLowerCase()
+  );
+}
+
+function findMatchingElementEnd(html, openingToken) {
+  let depth = 0;
+  for (const token of scanMarkup(html)) {
+    if (token.start < openingToken.start || token.name !== openingToken.name) {
+      continue;
+    }
+    if (!token.closing && !/\/\s*>$/.test(token.tag)) depth += 1;
+    if (token.closing) depth -= 1;
+    if (depth === 0) return token.end;
+  }
+  throw new Error(`Unclosed ${openingToken.name} account marker`);
 }
 
 function isObsoleteQuotationScript(token, html) {
@@ -271,11 +424,15 @@ function parseCliOptions(argv) {
     siteRoot: path.resolve("mirror/site"),
     manifestPath: path.resolve("mirror/manifest.json"),
     clientSourcePath: path.resolve("scripts/mirror/client/local-commerce.js"),
+    accountClientSourcePath: path.resolve(
+      "scripts/mirror/client/local-account.js",
+    ),
   };
   const mappings = new Map([
     ["--root", "siteRoot"],
     ["--manifest", "manifestPath"],
     ["--client", "clientSourcePath"],
+    ["--account-client", "accountClientSourcePath"],
   ]);
   for (let index = 0; index < argv.length; index += 1) {
     const option = mappings.get(argv[index]);
@@ -289,9 +446,8 @@ function parseCliOptions(argv) {
 }
 
 async function runCli() {
-  const { siteRoot, manifestPath, clientSourcePath } = parseCliOptions(
-    process.argv.slice(2),
-  );
+  const { siteRoot, manifestPath, clientSourcePath, accountClientSourcePath } =
+    parseCliOptions(process.argv.slice(2));
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   if (!Array.isArray(manifest.routes)) {
     throw new Error("Mirror manifest must contain a routes array");
@@ -300,6 +456,7 @@ async function runCli() {
     siteRoot,
     routes: manifest.routes,
     clientSourcePath,
+    accountClientSourcePath,
   });
 }
 
