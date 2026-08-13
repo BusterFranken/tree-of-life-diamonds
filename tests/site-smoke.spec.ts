@@ -54,6 +54,17 @@ for (const viewport of viewports) {
 }
 
 test.describe("site navigation", () => {
+  test("footer credits Buster with the Eigenvector website", async ({
+    page,
+  }) => {
+    // Guards against an outdated agency credit being shown or the replacement pointing elsewhere.
+    await page.goto("/");
+
+    const credit = page.getByRole("link", { name: "Website by Buster" });
+    await expect(credit).toBeVisible();
+    await expect(credit).toHaveAttribute("href", "https://www.eigenvector.pro");
+  });
+
   test("desktop navigation reaches editorial and collection destinations", async ({
     page,
   }) => {
