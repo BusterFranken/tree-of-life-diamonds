@@ -135,6 +135,24 @@ tokens only in memory, bounds and times out upstream responses, and never expose
 provider errors or credentials. Do not enable branded live Tracr rendering until Tracr
 has granted API access and written commercial-display permission.
 
+Run the local account flow with `ACCOUNT_MODE=demo npm run mirror:serve`. Demo
+magic links are deterministic and do not send email. Live accounts require
+`ACCOUNT_MODE=live`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, the Tracr values
+above, and `TRACR_FILE_URL_HOSTS` as a comma-separated list approved during
+onboarding. Live mode also requires `ACCOUNT_PUBLIC_ORIGIN` set to the canonical
+HTTPS site origin; it is used for Origin checks, callback URLs, and Secure cookies
+rather than trusting reverse-proxy headers. Apply
+`supabase/migrations/202608130001_saved_diamonds.sql`, set the
+Supabase site URL and exact `/api/account/callback` redirect, and update the Magic
+Link email template to send `token_hash={{ .TokenHash }}&type=email` to that callback.
+The database table has per-user row-level policies; browser requests never choose a
+`user_id`. Production email delivery also requires Supabase custom SMTP after the
+real domain exists.
+If HTTPS terminates at a reverse proxy, set `ACCOUNT_TRUST_PROXY_ADDRESS` to that
+proxy's exact socket address. Only requests arriving from that address may use the
+nearest validated `X-Forwarded-For` address for throttling; forwarded headers from all
+other peers are ignored.
+
 The separate Next.js reconstruction keeps its original safe demonstration checkout.
 The captured mirror does not: its checkout redirects to the quotation-only route and
 contains no payment, card, or shipping-address collection. Contact and newsletter

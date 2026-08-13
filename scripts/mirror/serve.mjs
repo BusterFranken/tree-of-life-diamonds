@@ -1,10 +1,15 @@
 import { createServer } from "node:http";
+import { isIP } from "node:net";
 import { readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { loadLocalCommerceCatalog } from "./local-commerce-catalog.mjs";
 import { createQuotationHandler, createResendSender } from "./quotation.mjs";
+import { createAccountHandler, createAccountRateLimiter } from "./account.mjs";
+import { createDemoAccountAdapters } from "./demo-account.mjs";
+import { createSupabaseAccountAdapters } from "./supabase-account.mjs";
+import { createDemoTracrProvider, createTracrXpsProvider } from "./tracr.mjs";
 
 const DEFAULT_HOST = "127.0.0.1";
 const DEFAULT_PORT = 4173;
@@ -157,6 +162,7 @@ function sendPlain(response, statusCode, body) {
 export async function createMirrorServer({
   root = DEFAULT_ROOT,
   quotationHandler,
+  accountHandler,
 } = {}) {
   const resolvedRoot = await realpath(path.resolve(root));
   const rootStats = await stat(resolvedRoot);
@@ -197,6 +203,34 @@ export async function createMirrorServer({
             code: "service-unavailable",
           });
         }
+        return;
+      }
+
+      if (requestPath?.startsWith("/api/account/")) {
+        const rawPath = (request.url ?? "/").split("?", 1)[0];
+        if (rawPath !== requestPath) {
+          sendJsonAndCloseRequest(request, response, 404, {
+            ok: false,
+            code: "not-found",
+          });
+          return;
+        }
+        if (accountHandler) {
+          await accountHandler(request, response, requestPath);
+        } else {
+          sendJsonAndCloseRequest(request, response, 503, {
+            ok: false,
+            code: "service-unavailable",
+          });
+        }
+        return;
+      }
+
+      if (requestPath?.toLowerCase().startsWith("/api/account/")) {
+        sendJsonAndCloseRequest(request, response, 404, {
+          ok: false,
+          code: "not-found",
+        });
         return;
       }
 
@@ -308,15 +342,93 @@ export function createCliQuotationHandler({
   return createQuotationHandler({ catalog, sendEmail });
 }
 
+export function createCliAccountHandler({
+  environment = process.env,
+  fetchImpl = fetch,
+  origin,
+} = {}) {
+  const mode = environment.ACCOUNT_MODE ?? "disabled";
+  if (mode === "disabled") return undefined;
+  const configuredOrigin = environment.ACCOUNT_PUBLIC_ORIGIN ?? origin;
+  const clientAddress = createClientAddressResolver(environment);
+  if (mode === "demo") {
+    const adapters = createDemoAccountAdapters();
+    return createAccountHandler({
+      ...adapters,
+      tracrProvider: createDemoTracrProvider(),
+      origin: configuredOrigin,
+      rateLimiter: createAccountRateLimiter(),
+      clientAddress,
+    });
+  }
+  if (mode !== "live") throw new Error("Invalid ACCOUNT_MODE");
+  if (!environment.ACCOUNT_PUBLIC_ORIGIN) {
+    throw new Error("Missing ACCOUNT_PUBLIC_ORIGIN");
+  }
+  const publicOrigin = new URL(environment.ACCOUNT_PUBLIC_ORIGIN);
+  if (
+    publicOrigin.protocol !== "https:" ||
+    publicOrigin.origin !== publicOrigin.href.replace(/\/$/, "")
+  ) {
+    throw new Error("Invalid ACCOUNT_PUBLIC_ORIGIN");
+  }
+  const adapters = createSupabaseAccountAdapters({
+    url: environment.SUPABASE_URL,
+    publishableKey: environment.SUPABASE_PUBLISHABLE_KEY,
+    fetchImpl,
+  });
+  const fileUrlHosts = (environment.TRACR_FILE_URL_HOSTS ?? "")
+    .split(",")
+    .map((host) => host.trim())
+    .filter(Boolean);
+  const tracrProvider = createTracrXpsProvider({
+    clientId: environment.TRACR_CLIENT_ID,
+    clientSecret: environment.TRACR_CLIENT_SECRET,
+    authUrl: environment.TRACR_AUTH_URL ?? "https://auth.tracr.com/oauth/token",
+    baseUrl: environment.TRACR_XPS_BASE_URL,
+    fileUrlHosts,
+    fetchImpl,
+  });
+  return createAccountHandler({
+    ...adapters,
+    tracrProvider,
+    origin: publicOrigin.origin,
+    rateLimiter: createAccountRateLimiter(),
+    clientAddress,
+  });
+}
+
+export function createClientAddressResolver(environment = process.env) {
+  const trustedProxy = environment.ACCOUNT_TRUST_PROXY_ADDRESS;
+  if (!trustedProxy) {
+    return (request) => request.socket.remoteAddress || "unknown";
+  }
+  return (request) => {
+    const remoteAddress = request.socket.remoteAddress || "unknown";
+    if (remoteAddress !== trustedProxy) return remoteAddress;
+    const forwarded = request.headers["x-forwarded-for"];
+    if (typeof forwarded !== "string") return remoteAddress;
+    const addresses = forwarded
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean);
+    const nearest = addresses.at(-1);
+    return nearest && isIP(nearest) ? nearest : remoteAddress;
+  };
+}
+
 async function runCli() {
   const options = parseCliOptions(process.argv.slice(2));
   const catalog = await loadLocalCommerceCatalog({
     filePath: path.join(options.root, "local-commerce/catalog.json"),
   });
   const quotationHandler = createCliQuotationHandler({ catalog });
+  const origin = `http://${options.host}:${options.port}`;
+  const accountHandler = createCliAccountHandler({ origin });
   const server = await createMirrorServer({
     root: options.root,
     quotationHandler,
+    accountHandler,
   });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
