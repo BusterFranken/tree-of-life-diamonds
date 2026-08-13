@@ -126,6 +126,15 @@ automated tests inject local senders and never contact Resend. Perform a live sm
 submission only after explicitly configuring credentials, and label it as an external
 side effect because it sends a real message.
 
+Customer diamond accounts are implemented against a server-owned provider boundary.
+The local deterministic provider contains only simulated, schema-shaped records and
+labels every response as `demo`; it is not a live Tracr connection and does not prove
+diamond ownership. The live XPS provider requires server-only `TRACR_CLIENT_ID`,
+`TRACR_CLIENT_SECRET`, and an onboarding-confirmed HTTPS API base URL. It caches OAuth
+tokens only in memory, bounds and times out upstream responses, and never exposes raw
+provider errors or credentials. Do not enable branded live Tracr rendering until Tracr
+has granted API access and written commercial-display permission.
+
 The separate Next.js reconstruction keeps its original safe demonstration checkout.
 The captured mirror does not: its checkout redirects to the quotation-only route and
 contains no payment, card, or shipping-address collection. Contact and newsletter
