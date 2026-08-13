@@ -27,6 +27,9 @@
   var quotationBusy = false;
   var templateMarkup = "";
   var restoreFocusTo = null;
+  var ringChooser = null;
+  var ringChooserTrigger = null;
+  var ringChooserWanted = false;
   var pendingRender = 0;
 
   window.fetch = function localCommerceFetch(input, init) {
@@ -86,6 +89,7 @@
       );
       cart = normalizeCart(readStoredCart());
       persistCart();
+      initializeRingChooser();
       initializeCartDom();
       initializeQuotationDom();
       renderCart();
@@ -109,6 +113,25 @@
   function interceptClick(event) {
     var target = event.target instanceof Element ? event.target : null;
     if (!target) return;
+
+    var ringOpener = target.closest("#add-storage");
+    if (ringOpener) {
+      ringChooserTrigger = ringOpener;
+      ringChooserWanted = true;
+      void ready.then(function activateAfterReady() {
+        window.setTimeout(function activateAfterCapturedInteraction() {
+          activateRingChooser();
+        }, 0);
+      });
+      return;
+    }
+
+    var ringClose = target.closest(".popup-close, .popup-background");
+    if (ringClose && ringClose.closest(".popup-wrapper")) {
+      stopCapturedEvent(event);
+      closeRingChooser(ringClose, true);
+      return;
+    }
 
     var addButton = target.closest(SELECTORS.addButton);
     if (addButton) {
@@ -228,6 +251,14 @@
 
   function interceptFocusIn(event) {
     if (
+      isRingChooserOpen() &&
+      ringChooser &&
+      !ringChooser.contains(event.target)
+    ) {
+      focusFirstRingChooserControl();
+      return;
+    }
+    if (
       !cartElements ||
       cartElements.layer.getAttribute("aria-hidden") !== "false" ||
       cartElements.dialog.contains(event.target)
@@ -238,6 +269,17 @@
   }
 
   function interceptKeydown(event) {
+    if (isRingChooserOpen()) {
+      if (event.key === "Escape") {
+        stopCapturedEvent(event);
+        var close = ringChooser.querySelector(".popup-close");
+        if (close instanceof HTMLElement) close.click();
+        else closeRingChooser(ringChooser, true);
+        return;
+      }
+      if (event.key === "Tab") trapRingChooserFocus(event);
+      return;
+    }
     if (
       !cartElements ||
       cartElements.layer.getAttribute("aria-hidden") !== "false"
@@ -314,7 +356,108 @@
     }
     persistCart();
     renderCart();
-    openCart(form.querySelector(SELECTORS.addButton));
+    var chooserOpener = form.closest(".popup-wrapper")
+      ? ringChooserTrigger
+      : null;
+    closeRingChooser(form, false);
+    openCart(chooserOpener || form.querySelector(SELECTORS.addButton));
+  }
+
+  function initializeRingChooser() {
+    ringChooser = document.querySelector(".popup-wrapper");
+    if (!ringChooser) return;
+    ringChooser.setAttribute("role", "dialog");
+    ringChooser.setAttribute("aria-modal", "true");
+    ringChooser.setAttribute("aria-label", "Choose a ring");
+    ringChooser.setAttribute("aria-hidden", "true");
+    ringChooser.style.overflowY = "auto";
+    var close = ringChooser.querySelector(".popup-close");
+    if (close) {
+      close.setAttribute("role", "button");
+      close.setAttribute("aria-label", "Close ring chooser");
+      close.setAttribute("tabindex", "0");
+    }
+    ringChooser.addEventListener("keydown", function activateRoleButton(event) {
+      if (
+        (event.key === " " || event.key === "Enter") &&
+        event.target instanceof Element &&
+        event.target.closest(".popup-close")
+      ) {
+        stopCapturedEvent(event);
+        closeRingChooser(event.target, true);
+      }
+    });
+    var ringTrack = ringChooser.querySelector(".slider-wrapper");
+    if (ringTrack) {
+      ringTrack.style.overflowX = "auto";
+      ringTrack.style.overflowY = "hidden";
+      ringTrack.style.webkitOverflowScrolling = "touch";
+    }
+  }
+
+  function activateRingChooser() {
+    if (!ringChooser || !ringChooserWanted) return;
+    ringChooser.style.display = "block";
+    ringChooser.setAttribute("aria-hidden", "false");
+    document.body.style.overflow = "hidden";
+    focusFirstRingChooserControl();
+  }
+
+  function closeRingChooser(source, restoreTrigger) {
+    var chooser = source ? source.closest(".popup-wrapper") : ringChooser;
+    if (!chooser) return;
+    ringChooserWanted = false;
+    chooser.style.display = "none";
+    chooser.setAttribute("aria-hidden", "true");
+    document.body.style.overflow = "";
+    if (
+      restoreTrigger &&
+      ringChooserTrigger &&
+      ringChooserTrigger.isConnected
+    ) {
+      ringChooserTrigger.focus();
+    }
+  }
+
+  function isRingChooserOpen() {
+    return ringChooser && ringChooser.getAttribute("aria-hidden") === "false";
+  }
+
+  function ringChooserControls() {
+    if (!ringChooser) return [];
+    return Array.from(
+      ringChooser.querySelectorAll(
+        'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter(function visible(element) {
+      return (
+        element.getClientRects().length > 0 && !element.hasAttribute("disabled")
+      );
+    });
+  }
+
+  function focusFirstRingChooserControl() {
+    var controls = ringChooserControls();
+    if (controls[0] instanceof HTMLElement) controls[0].focus();
+    else if (ringChooser) ringChooser.focus();
+  }
+
+  function trapRingChooserFocus(event) {
+    var controls = ringChooserControls();
+    if (controls.length === 0) {
+      event.preventDefault();
+      focusFirstRingChooserControl();
+      return;
+    }
+    var first = controls[0];
+    var last = controls[controls.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
   }
 
   function showAddError(form, message) {

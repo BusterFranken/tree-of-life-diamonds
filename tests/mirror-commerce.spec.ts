@@ -7,6 +7,7 @@ const STORAGE_KEY = "tree-of-life-cart-v1";
 const DIAMOND_SKU = "68ed7c41368aff93ec8f6178";
 const RING_SKU = "68d294b96bc37441b79d9fee";
 const DIAMOND_NAME = "1.06 Carat Round Diamond";
+const CHOOSER_DIAMOND_NAME = "0.61 Carat Round Diamond";
 const RING_NAME = "Solitair glad / fijn";
 const SUCCESS_CONFIRMATION =
   "Thank you for your request. One of our diamond experts will contact you personally shortly to discuss your selection and prepare your quotation.";
@@ -264,6 +265,217 @@ test("ring shows its captured add error until a canonical visible size is select
   await form.locator(SELECTORS.addButton).click();
   await expect(cartLine(page, RING_NAME)).toContainText("Size: 50");
   await expect(cartLine(page, RING_NAME)).toContainText("€ 775,00");
+});
+
+test("diamond ring chooser exposes every ring through native horizontal scrolling", async ({
+  page,
+}) => {
+  // The captured slider contains ten rings, but overflow:hidden strands every card after the first three without an input-accessible scroll surface.
+  await goto(page, "/product/K80510047");
+  await page.locator("#add-storage").click();
+
+  const chooser = page.locator(".popup-wrapper");
+  const scroller = chooser.locator(".slider-wrapper");
+  await expect(chooser).toBeVisible();
+  await expect(chooser.locator(".swiper-slide.is-slider-main")).toHaveCount(10);
+
+  const initialGeometry = await scroller.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return {
+      clientWidth: element.clientWidth,
+      overflowX: style.overflowX,
+      scrollLeft: element.scrollLeft,
+      scrollWidth: element.scrollWidth,
+    };
+  });
+  expect(initialGeometry.scrollWidth).toBeGreaterThan(
+    initialGeometry.clientWidth,
+  );
+  expect(initialGeometry.overflowX).toMatch(/^(auto|scroll)$/);
+  await expect
+    .poll(() =>
+      chooser.evaluate((element) => getComputedStyle(element).overflowY),
+    )
+    .toMatch(/^(auto|scroll)$/);
+
+  await scroller.hover();
+  await page.mouse.wheel(10_000, 0);
+  await expect
+    .poll(() =>
+      scroller.evaluate(
+        (element) =>
+          element.scrollWidth - element.clientWidth - element.scrollLeft,
+      ),
+    )
+    .toBeLessThanOrEqual(1);
+  const lastRing = chooser.locator(".swiper-slide.is-slider-main").last();
+  await expect(lastRing).toBeInViewport();
+  await expect(lastRing.locator(SELECTORS.option)).toBeVisible();
+  await expect(lastRing.locator(SELECTORS.addButton)).toBeVisible();
+});
+
+test("diamond ring chooser is a keyboard-contained modal and restores its trigger", async ({
+  page,
+}) => {
+  await goto(page, "/product/K80510047");
+  const trigger = page.locator("#add-storage");
+  await trigger.click();
+
+  const chooser = page.locator(".popup-wrapper");
+  const close = chooser.locator(".popup-close");
+  await expect(chooser).toHaveAttribute("role", "dialog");
+  await expect(chooser).toHaveAttribute("aria-modal", "true");
+  await expect(close).toHaveAttribute("aria-label", "Close ring chooser");
+  await expect(close).toBeFocused();
+
+  await page.keyboard.press("Space");
+  await expect(chooser).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await expect(close).toBeFocused();
+
+  await page.locator("body").evaluate((body) => {
+    const outside = body.querySelector("header a, nav a");
+    if (outside instanceof HTMLElement) outside.focus();
+  });
+  await page.keyboard.press("Tab");
+  await expect
+    .poll(() =>
+      chooser.evaluate((element) => element.contains(document.activeElement)),
+    )
+    .toBe(true);
+
+  await page.keyboard.press("Escape");
+  await expect(chooser).toBeHidden();
+  await expect(trigger).toBeFocused();
+});
+
+test("ring chooser can reopen immediately without a stale captured close hiding it", async ({
+  page,
+}) => {
+  await goto(page, "/product/K80510047");
+  const trigger = page.locator("#add-storage");
+  const chooser = page.locator(".popup-wrapper");
+  await trigger.click();
+  await chooser.locator(".popup-close").click();
+  await trigger.click();
+
+  await page.waitForTimeout(650);
+  await expect(chooser).toBeVisible();
+  await expect(chooser).toHaveAttribute("aria-hidden", "false");
+  await expect(chooser.locator(".popup-close")).toBeFocused();
+});
+
+test("opening before catalogue readiness still activates the ring chooser after readiness", async ({
+  page,
+}) => {
+  let releaseCatalog: (() => void) | undefined;
+  const catalogRequested = new Promise<void>((resolve) => {
+    releaseCatalog = resolve;
+  });
+  await page.route("**/local-commerce/catalog.json", async (route) => {
+    await catalogRequested;
+    await route.continue();
+  });
+
+  await page.goto(`${origin}/product/K80510047`, {
+    waitUntil: "domcontentloaded",
+  });
+  const trigger = page.locator("#add-storage");
+  const chooser = page.locator(".popup-wrapper");
+  await trigger.click();
+  releaseCatalog?.();
+  await page.evaluate(() => window.TreeOfLifeLocalCommerce.ready);
+
+  await expect(chooser).toBeVisible();
+  await expect(chooser).toHaveAttribute("aria-hidden", "false");
+  await expect(chooser.locator(".popup-close")).toBeFocused();
+});
+
+test("closing before catalogue readiness cancels the queued ring chooser activation", async ({
+  page,
+}) => {
+  let releaseCatalog: (() => void) | undefined;
+  const catalogRequested = new Promise<void>((resolve) => {
+    releaseCatalog = resolve;
+  });
+  await page.route("**/local-commerce/catalog.json", async (route) => {
+    await catalogRequested;
+    await route.continue();
+  });
+
+  await page.goto(`${origin}/product/K80510047`, {
+    waitUntil: "domcontentloaded",
+  });
+  const chooser = page.locator(".popup-wrapper");
+  await page.locator("#add-storage").click();
+  await chooser.locator(".popup-close").click();
+  releaseCatalog?.();
+  await page.evaluate(() => window.TreeOfLifeLocalCommerce.ready);
+  await page.waitForTimeout(50);
+
+  await expect(chooser).toBeHidden();
+  await expect(chooser).toHaveAttribute("aria-hidden", "true");
+});
+
+test("adding before catalogue readiness cancels the queued chooser and reveals only the cart", async ({
+  page,
+}) => {
+  let releaseCatalog: (() => void) | undefined;
+  const catalogRequested = new Promise<void>((resolve) => {
+    releaseCatalog = resolve;
+  });
+  await page.route("**/local-commerce/catalog.json", async (route) => {
+    await catalogRequested;
+    await route.continue();
+  });
+
+  await page.goto(`${origin}/product/K80510047`, {
+    waitUntil: "domcontentloaded",
+  });
+  const chooser = page.locator(".popup-wrapper");
+  await page.locator("#add-storage").click();
+  const ringForm = chooser.locator(
+    `${SELECTORS.addForm}[data-commerce-sku-id="${RING_SKU}"]`,
+  );
+  await ringForm.locator(SELECTORS.option).selectOption({ label: "50" });
+  await ringForm.evaluate((form) => {
+    (form as HTMLFormElement).requestSubmit();
+  });
+  releaseCatalog?.();
+  await page.evaluate(() => window.TreeOfLifeLocalCommerce.ready);
+  await page.waitForTimeout(50);
+
+  await expect(chooser).toBeHidden();
+  await expect(chooser).toHaveAttribute("aria-hidden", "true");
+  await expect(page.locator(SELECTORS.dialog)).toBeVisible();
+  await expect(cartLine(page, RING_NAME)).toContainText("Size: 50");
+});
+
+test("adding a sized ring from the diamond chooser closes it and reveals the cart", async ({
+  page,
+}) => {
+  // Opening the cart beneath the chooser leaves its z-index 9999 overlay covering the source cart at z-index 1001.
+  await goto(page, "/product/K80510047");
+  await page.locator("#add-diamond").click();
+  await expect(page.locator(SELECTORS.dialog)).toBeVisible();
+  await page.locator(SELECTORS.close).click();
+
+  await page.locator("#add-storage").click();
+  const chooser = page.locator(".popup-wrapper");
+  await expect(chooser).toBeVisible();
+  const ringForm = chooser.locator(
+    `${SELECTORS.addForm}[data-commerce-sku-id="${RING_SKU}"]`,
+  );
+  await ringForm.scrollIntoViewIfNeeded();
+  await ringForm.locator(SELECTORS.option).selectOption({ label: "50" });
+  await ringForm.locator(SELECTORS.addButton).click();
+
+  await expect(chooser).toBeHidden();
+  await expect(page.locator(SELECTORS.dialog)).toBeVisible();
+  await expect(page.locator(SELECTORS.count)).toHaveText("2");
+  await expect(cartLine(page, CHOOSER_DIAMOND_NAME)).toBeVisible();
+  await expect(cartLine(page, RING_NAME)).toContainText("Size: 50");
 });
 
 test("same slug and size combines while different ring sizes remain separate", async ({
