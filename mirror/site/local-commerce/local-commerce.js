@@ -30,6 +30,12 @@
   var ringChooser = null;
   var ringChooserTrigger = null;
   var ringChooserWanted = false;
+  var ringTrack = null;
+  var ringCards = [];
+  var ringIndex = 0;
+  var ringPrevious = null;
+  var ringNext = null;
+  var cartOpenWanted = false;
   var pendingRender = 0;
 
   window.fetch = function localCommerceFetch(input, init) {
@@ -387,12 +393,111 @@
         closeRingChooser(event.target, true);
       }
     });
-    var ringTrack = ringChooser.querySelector(".slider-wrapper");
+    ringTrack = ringChooser.querySelector(".slider-wrapper");
     if (ringTrack) {
       ringTrack.style.overflowX = "auto";
       ringTrack.style.overflowY = "hidden";
       ringTrack.style.webkitOverflowScrolling = "touch";
+      ringCards = Array.from(
+        ringChooser.querySelectorAll(".swiper-slide.is-slider-main"),
+      );
+      ringTrack.addEventListener("scroll", updateRingNavigation);
+      installRingNavigation();
     }
+  }
+
+  function installRingNavigation() {
+    if (!ringChooser || !ringTrack) return;
+    var content = ringChooser.querySelector(".popup-content-wrapper");
+    if (!content) return;
+
+    ringPrevious = document.createElement("button");
+    ringPrevious.type = "button";
+    ringPrevious.className = "slider-button-left";
+    ringPrevious.setAttribute("aria-label", "Previous rings");
+    ringPrevious.style.position = "absolute";
+    ringPrevious.style.left = "0.75rem";
+    ringPrevious.style.top = "50%";
+    ringPrevious.style.zIndex = "3";
+    ringPrevious.style.border = "0";
+    ringPrevious.style.backgroundColor = "var(--main-accent)";
+    ringPrevious.style.transform = "translateY(-50%)";
+
+    ringNext = document.createElement("button");
+    ringNext.type = "button";
+    ringNext.className = "slider-button-right";
+    ringNext.setAttribute("aria-label", "Next rings");
+    ringNext.style.position = "absolute";
+    ringNext.style.right = "0.75rem";
+    ringNext.style.top = "50%";
+    ringNext.style.zIndex = "3";
+    ringNext.style.border = "0";
+    ringNext.style.backgroundColor = "var(--main-accent)";
+    ringNext.style.transform = "translateY(-50%)";
+
+    ringPrevious.addEventListener("click", function showPreviousRings() {
+      scrollRingTrack(-1);
+    });
+    ringNext.addEventListener("click", function showNextRings() {
+      scrollRingTrack(1);
+    });
+    content.append(ringPrevious, ringNext);
+    updateRingNavigation();
+  }
+
+  function scrollRingTrack(direction) {
+    if (!ringTrack || ringCards.length === 0) return;
+    normalizeRingLayout();
+    ringIndex = Math.min(
+      ringCards.length - 1,
+      Math.max(0, ringIndex + direction),
+    );
+    var firstOffset = ringCards[0].offsetLeft;
+    var maximum = Math.max(0, ringTrack.scrollWidth - ringTrack.clientWidth);
+    ringTrack.scrollLeft = Math.min(
+      maximum,
+      Math.max(0, ringCards[ringIndex].offsetLeft - firstOffset),
+    );
+    updateRingNavigation(true);
+  }
+
+  function normalizeRingLayout() {
+    if (!ringTrack || ringCards.length === 0) return;
+    if (!window.matchMedia("(max-width: 767px)").matches) return;
+    var cardWidth = ringTrack.clientWidth;
+    if (cardWidth <= 0) return;
+    var wrapper = ringTrack.querySelector(".swiper-wrapper.is-slider-main");
+    if (wrapper) {
+      wrapper.style.setProperty("width", "auto", "important");
+      wrapper.style.setProperty("transform", "none", "important");
+    }
+    ringCards.forEach(function normalizeRingCard(card) {
+      var width = `${cardWidth}px`;
+      card.style.setProperty("width", width, "important");
+      card.style.setProperty("min-width", width, "important");
+      card.style.setProperty("max-width", width, "important");
+      card.style.setProperty("flex", `0 0 ${width}`, "important");
+    });
+  }
+
+  function updateRingNavigation(keepIndex) {
+    if (!ringTrack || !ringPrevious || !ringNext) return;
+    if (!keepIndex && ringCards.length > 0) {
+      var firstOffset = ringCards[0].offsetLeft;
+      var position = ringTrack.scrollLeft;
+      var closestDistance = Infinity;
+      ringCards.forEach(function locateVisibleRing(card, index) {
+        var distance = Math.abs(card.offsetLeft - firstOffset - position);
+        if (distance < closestDistance) {
+          closestDistance = distance;
+          ringIndex = index;
+        }
+      });
+    }
+    ringPrevious.disabled = ringIndex <= 0;
+    ringNext.disabled = ringIndex >= ringCards.length - 1;
+    ringPrevious.style.opacity = ringPrevious.disabled ? "0.35" : "1";
+    ringNext.style.opacity = ringNext.disabled ? "0.35" : "1";
   }
 
   function activateRingChooser() {
@@ -400,6 +505,10 @@
     ringChooser.style.display = "block";
     ringChooser.setAttribute("aria-hidden", "false");
     document.body.style.overflow = "hidden";
+    normalizeRingLayout();
+    ringIndex = 0;
+    if (ringTrack) ringTrack.scrollLeft = 0;
+    updateRingNavigation();
     focusFirstRingChooserControl();
   }
 
@@ -517,6 +626,10 @@
     };
     layer.style.display = "none";
     layer.setAttribute("aria-hidden", "true");
+    new MutationObserver(restoreOwnedCartState).observe(layer, {
+      attributes: true,
+      attributeFilter: ["style", "aria-hidden"],
+    });
     dialog.setAttribute("aria-modal", "true");
     dialog.setAttribute("aria-label", "Your Cart");
     dialog.setAttribute("tabindex", "-1");
@@ -889,6 +1002,7 @@
 
   function openCart(opener) {
     if (!cartElements) return;
+    cartOpenWanted = true;
     restoreFocusTo =
       opener instanceof HTMLElement
         ? opener
@@ -909,10 +1023,21 @@
 
   function closeCart() {
     if (!cartElements) return;
+    cartOpenWanted = false;
     cartElements.layer.style.display = "none";
     cartElements.layer.setAttribute("aria-hidden", "true");
     document.body.style.overflow = "";
     if (restoreFocusTo && restoreFocusTo.isConnected) restoreFocusTo.focus();
+  }
+
+  function restoreOwnedCartState() {
+    if (!cartElements || !cartOpenWanted) return;
+    if (cartElements.layer.style.display !== "flex") {
+      cartElements.layer.style.display = "flex";
+    }
+    if (cartElements.layer.getAttribute("aria-hidden") !== "false") {
+      cartElements.layer.setAttribute("aria-hidden", "false");
+    }
   }
 
   function readStoredCart() {

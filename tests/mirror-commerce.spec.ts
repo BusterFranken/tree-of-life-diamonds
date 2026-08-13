@@ -7,7 +7,6 @@ const STORAGE_KEY = "tree-of-life-cart-v1";
 const DIAMOND_SKU = "68ed7c41368aff93ec8f6178";
 const RING_SKU = "68d294b96bc37441b79d9fee";
 const DIAMOND_NAME = "1.06 Carat Round Diamond";
-const CHOOSER_DIAMOND_NAME = "0.61 Carat Round Diamond";
 const RING_NAME = "Solitair glad / fijn";
 const SUCCESS_CONFIRMATION =
   "Thank you for your request. One of our diamond experts will contact you personally shortly to discuss your selection and prepare your quotation.";
@@ -267,51 +266,76 @@ test("ring shows its captured add error until a canonical visible size is select
   await expect(cartLine(page, RING_NAME)).toContainText("€ 775,00");
 });
 
-test("diamond ring chooser exposes every ring through native horizontal scrolling", async ({
+test("diamond ring chooser keeps ordinary vertical scrolling and navigates every desktop card", async ({
   page,
 }) => {
-  // The captured slider contains ten rings, but overflow:hidden strands every card after the first three without an input-accessible scroll surface.
-  await goto(page, "/product/K80510047");
+  // Hijacking vertical wheel input strands below-fold size controls, while overflow-only navigation strands seven fixed-width cards.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await goto(page, "/product/K74400046");
   await page.locator("#add-storage").click();
 
   const chooser = page.locator(".popup-wrapper");
   const scroller = chooser.locator(".slider-wrapper");
+  const previous = chooser.locator("button.slider-button-left");
+  const next = chooser.locator("button.slider-button-right");
   await expect(chooser).toBeVisible();
   await expect(chooser.locator(".swiper-slide.is-slider-main")).toHaveCount(10);
 
-  const initialGeometry = await scroller.evaluate((element) => {
-    const style = getComputedStyle(element);
-    return {
-      clientWidth: element.clientWidth,
-      overflowX: style.overflowX,
-      scrollLeft: element.scrollLeft,
-      scrollWidth: element.scrollWidth,
-    };
-  });
-  expect(initialGeometry.scrollWidth).toBeGreaterThan(
-    initialGeometry.clientWidth,
-  );
-  expect(initialGeometry.overflowX).toMatch(/^(auto|scroll)$/);
-  await expect
-    .poll(() =>
-      chooser.evaluate((element) => getComputedStyle(element).overflowY),
-    )
-    .toMatch(/^(auto|scroll)$/);
+  await expect(previous).toBeVisible();
+  await expect(next).toBeVisible();
+  await expect(previous).toBeDisabled();
+  await expect(next).toBeEnabled();
 
   await scroller.hover();
-  await page.mouse.wheel(10_000, 0);
+  await page.mouse.wheel(0, 600);
   await expect
-    .poll(() =>
-      scroller.evaluate(
-        (element) =>
-          element.scrollWidth - element.clientWidth - element.scrollLeft,
-      ),
-    )
-    .toBeLessThanOrEqual(1);
+    .poll(() => chooser.evaluate((element) => element.scrollTop))
+    .toBeGreaterThan(0);
+  expect(await scroller.evaluate((element) => element.scrollLeft)).toBe(0);
+
+  for (
+    let index = 0;
+    index < 10 && !(await previous.isDisabled());
+    index += 1
+  ) {
+    await previous.click();
+  }
+  await expect(previous).toBeDisabled();
+
+  for (let index = 0; index < 10 && !(await next.isDisabled()); index += 1) {
+    await next.click();
+  }
+  await expect(next).toBeDisabled();
+  await expect(previous).toBeEnabled();
   const lastRing = chooser.locator(".swiper-slide.is-slider-main").last();
   await expect(lastRing).toBeInViewport();
   await expect(lastRing.locator(SELECTORS.option)).toBeVisible();
   await expect(lastRing.locator(SELECTORS.addButton)).toBeVisible();
+});
+
+test("diamond ring chooser normalizes mobile cards and reaches the last ring in nine steps", async ({
+  page,
+}) => {
+  // Captured slider transforms can make each mobile card thousands of pixels wide, turning next into hundreds of clicks.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await goto(page, "/product/K74400046");
+  await page.locator("#add-storage").click();
+
+  const chooser = page.locator(".popup-wrapper");
+  const cards = chooser.locator(".swiper-slide.is-slider-main");
+  const next = chooser.locator("button.slider-button-right");
+  await expect(cards).toHaveCount(10);
+  await expect(cards.first()).toBeInViewport();
+
+  const firstWidth = await cards
+    .first()
+    .evaluate((element) => Math.round(element.getBoundingClientRect().width));
+  expect(firstWidth).toBeGreaterThan(250);
+  expect(firstWidth).toBeLessThanOrEqual(390);
+
+  for (let index = 0; index < 9; index += 1) await next.click();
+  await expect(next).toBeDisabled();
+  await expect(cards.last()).toBeInViewport();
 });
 
 test("diamond ring chooser is a keyboard-contained modal and restores its trigger", async ({
@@ -452,11 +476,12 @@ test("adding before catalogue readiness cancels the queued chooser and reveals o
   await expect(cartLine(page, RING_NAME)).toContainText("Size: 50");
 });
 
-test("adding a sized ring from the diamond chooser closes it and reveals the cart", async ({
+test("adding a first-visible sized ring keeps the chooser closed after the captured delay", async ({
   page,
 }) => {
-  // Opening the cart beneath the chooser leaves its z-index 9999 overlay covering the source cart at z-index 1001.
-  await goto(page, "/product/K80510047");
+  // A delayed captured popup activation must not reopen above the cart after a customer adds a ring from one of the initially reachable cards.
+  await page.setViewportSize({ width: 1920, height: 1200 });
+  await goto(page, "/product/K74400046");
   await page.locator("#add-diamond").click();
   await expect(page.locator(SELECTORS.dialog)).toBeVisible();
   await page.locator(SELECTORS.close).click();
@@ -465,17 +490,27 @@ test("adding a sized ring from the diamond chooser closes it and reveals the car
   const chooser = page.locator(".popup-wrapper");
   await expect(chooser).toBeVisible();
   const ringForm = chooser.locator(
-    `${SELECTORS.addForm}[data-commerce-sku-id="${RING_SKU}"]`,
+    `${SELECTORS.addForm}[data-commerce-sku-id="68d29911681586d56fe76cf5"]`,
   );
-  await ringForm.scrollIntoViewIfNeeded();
+  await expect(ringForm).toBeInViewport();
   await ringForm.locator(SELECTORS.option).selectOption({ label: "50" });
   await ringForm.locator(SELECTORS.addButton).click();
 
   await expect(chooser).toBeHidden();
   await expect(page.locator(SELECTORS.dialog)).toBeVisible();
   await expect(page.locator(SELECTORS.count)).toHaveText("2");
-  await expect(cartLine(page, CHOOSER_DIAMOND_NAME)).toBeVisible();
-  await expect(cartLine(page, RING_NAME)).toContainText("Size: 50");
+  await expect(cartLine(page, "1.03 Carat Round Diamond")).toBeVisible();
+  await expect(
+    cartLine(page, "Soltair met halo 2 x 8 pl. 16 st. 1,12 ct."),
+  ).toContainText("Size: 50");
+
+  await page.waitForTimeout(750);
+  await expect(chooser).toBeHidden();
+  await expect(page.locator(SELECTORS.dialog)).toBeVisible();
+  await expect(page.locator(SELECTORS.count)).toHaveText("2");
+  await expect(
+    cartLine(page, "Soltair met halo 2 x 8 pl. 16 st. 1,12 ct."),
+  ).toContainText("Size: 50");
 });
 
 test("same slug and size combines while different ring sizes remain separate", async ({
