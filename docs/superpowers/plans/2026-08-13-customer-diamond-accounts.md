@@ -103,7 +103,7 @@ git commit -m "feat: add protected Tracr provider boundary"
 
 **Interfaces:**
 - Produces `createAccountHandler({ auth, repository, tracrProvider, origin, rateLimiter?, now? })`.
-- `auth.requestMagicLink(email, redirectTo)`, `auth.exchangeCode(code)`, `auth.getUser(accessToken)`, `auth.refresh(refreshToken)`, `auth.signOut(accessToken)`.
+- `auth.requestMagicLink(email, redirectTo)`, `auth.verifyMagicLink(tokenHash, type)`, `auth.getUser(accessToken)`, `auth.refresh(refreshToken)`, `auth.signOut(accessToken)`.
 - `repository.list(userId)`, `repository.upsert(userId, tracrId, snapshot)`, `repository.remove(userId, tracrId)`.
 - `createMirrorServer` accepts `accountHandler` and routes only normalized exact `/api/account/*` paths to it.
 
@@ -112,7 +112,7 @@ git commit -m "feat: add protected Tracr provider boundary"
 Test exact methods/content types/origin checks/body caps and stable JSON contracts for:
 
 - `POST /api/account/magic-link`;
-- `POST /api/account/callback`;
+- `GET /api/account/callback?token_hash=...&type=email`;
 - `POST /api/account/refresh`;
 - `POST /api/account/logout`;
 - `GET /api/account/session`;
@@ -122,7 +122,7 @@ Test exact methods/content types/origin checks/body caps and stable JSON contrac
 - `GET /api/account/diamonds/{tracrId}/history`;
 - `GET /api/account/diamonds/{tracrId}/files/{hash}`.
 
-Assert secure HTTP-only same-site cookies, callback redirect allow-listing, authenticated user authority, duplicate idempotency, lookup-before-save, stale snapshot preservation on outage, per-address/per-user rate limits, method gates, unread chunked-body closure, and no secret/upstream leakage.
+Assert secure HTTP-only same-site cookies, exact callback token/type parsing, authenticated user authority, duplicate idempotency, lookup-before-save, stale snapshot preservation on outage, per-address/per-user rate limits, method gates, unread chunked-body closure, and no secret/upstream leakage.
 
 - [ ] **Step 2: Run the focused tests and record RED**
 
@@ -136,7 +136,7 @@ The demo auth adapter must generate deterministic local sessions without sending
 
 - [ ] **Step 4: Implement Supabase HTTP adapters and migration**
 
-Use Supabase's documented Auth and REST endpoints server-side. Never accept a submitted `user_id`; derive it from the verified session. The migration must create the table, unique constraint, indexes, enable RLS, and add explicit select/insert/update/delete policies using `auth.uid() = user_id`.
+Use Supabase's documented Auth and REST endpoints server-side. Configure the Magic Link email template to send `token_hash={{ .TokenHash }}&type=email` to the exact account callback; verify that token server-side and keep the resulting access/refresh tokens in server-managed cookies. Never accept a submitted `user_id`; derive it from the verified session. The migration must create the table, unique constraint, indexes, enable RLS, and add explicit select/insert/update/delete policies using `auth.uid() = user_id`.
 
 - [ ] **Step 5: Wire exact routes into the mirror server and CLI configuration**
 
