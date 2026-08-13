@@ -114,11 +114,11 @@ export function SiteFooter() {
             <span>
               <Link href="/terms-and-conditions">Terms &amp; conditions</Link>
               <a
-                href="https://www.bramvanvugt.com/"
+                href="https://www.eigenvector.pro"
                 target="_blank"
                 rel="noreferrer"
               >
-                Website by Breems
+                Website by Buster
               </a>
             </span>
           </div>
